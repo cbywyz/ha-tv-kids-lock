@@ -240,11 +240,10 @@ HA 的 `timer` 是墙钟，电视关机也照走——孩子关电视出去玩�
 - **通道**：桌面「手机扫码设置」页的 `http://<电视IP>:8790/<token>/api/...` + `X-Aerial-Pin` 请求头；HA 用 `rest` 读状态、`rest_command` 下发 `kids/start`、`kids/leave`、`kids/config`。
 - **触发方式**：必须**主动进入**儿童模式（不存在「普通桌面看满 X 分钟自动切儿童模式」）；进入后连续观看满 `breakEvery`（默认 30 分钟）才弹 5 道题，答对 4 题奖 10 分钟续看。桌面 / 屏保 / 息屏不计时。
 - **题库**：5.3 支持最多 6 套 / 1000 题，自建题库可为幼小启蒙（20 以内加减 + 声母认读 + 简单偏旁），通过 `POST /api/kids/questions`（5.3 改为 POST-only）上传。
-- **一键出题**：5.3 标准版没有直接弹题 API，靠把 `breakEvery` 临时压到 1 分钟实现；**别在弹题瞬间恢复 30 分钟**（会触发 `chooseRules` 重置 usage 把答题锁清掉），应延迟 11 分钟恢复。
+- **一键出题**：5.3 标准版没有直接弹题 API，靠把 `breakEvery` 临时压到 1 分钟实现；且**只有白名单 App / HDMI1 播放源前台连续观看约 1 分钟才弹题**，停在桌面 / 屏保 / 原生桌面时 `watching=false` 永远不出题，所以零改包做不到字面「秒弹」。**别在弹题瞬间恢复 30 分钟**（会触发 `chooseRules` 重置 usage 把答题锁清掉），应延迟 11 分钟恢复；「立即出题」脚本也不要碰频道锁。
+- **白名单归电视端**：HA 所有 `/api/kids/config` 命令**都不传 `allowed`**，否则会把电视设置页的白名单覆盖掉；旧的「ADB 禁用娱乐 App」自动化应停用（已停用），由 HaloTV 桌面白名单接管。
 
-完整原理、接口表、题库格式、YAML、面板按钮与验收清单见 [docs/halotv-53-integration.md](docs/halotv-53-integration.md)；可直接粘贴的配置在 [`halotv-53-example.yaml`](halotv-53-example.yaml)。
-
-> 装上 HaloTV 的桌面白名单后，旧的「ADB 禁用娱乐 App」自动化可降级为兜底，避免两套机制互相覆盖。
+完整原理、接口表、题库格式、YAML、面板按钮与验收清单见 [docs/halotv-53-integration.md](docs/halotv-53-integration.md)；可直接粘贴的配置在 [`halotv-53-example.yaml`](halotv-53-example.yaml)。真要字面「点一下秒弹」，按文档第 9 节的改包落点改 `PhoneServer.kt` 并云构建。
 
 ## 六、进阶玩法（概览）
 
@@ -288,10 +287,11 @@ entities:
 - 🔌 [让 ADB 一直可用](docs/keep-adb-alive.md) —— 固化 persist 端口 + 三步验收 + 单会话陷阱，信号源锁 / App 锁的 ADB 通道前提。
 - 📌 [踩坑记录（23 条）](docs/troubleshooting.md) —— 云通道丢指令、`source` 缓存、0.5% 死区、Jinja `{{ set }}` 坑、ADB 单会话、`remote.*` 静默不执行、云 `state` 停更……排错前先翻。
 - 🔧 [小米电视系统级折腾](docs/xiaomi-system-tweaks.md) —— 去广告（28 包禁用）、Aerial 极简桌面、信号源键修复、personalDNSfilter 兜底（已废弃说明保留）。全部走 ADB、可逆。
-- 🎯 [HaloTV 5.3 桌面 × HA 联动](docs/halotv-53-integration.md) —— 零改包接通自带儿童模式与题库：出题逻辑、HTTP 接口、大班启蒙题库、一键出题的两个坑与验收清单；配套 [`halotv-53-example.yaml`](halotv-53-example.yaml)。
+- 🎯 [HaloTV 5.3 桌面 × HA 联动](docs/halotv-53-integration.md) —— 零改包接通自带儿童模式与题库：出题逻辑、HTTP 接口、大班启蒙题库、白名单防覆盖、桌面不计时、一键出题与延迟恢复、改包秒弹落点；配套 [`halotv-53-example.yaml`](halotv-53-example.yaml)。
 
 ## 九、更新日志
 
+- **2026-12-26（晚）** 修正 HaloTV 5.3 联动：HA 所有 `kids/config` 不再传 `allowed`（防覆盖电视端白名单）；「立即出题」不再误开频道锁；延迟恢复不再依赖频道锁；停用旧 ADB 禁用娱乐 App 自动化；文档补充桌面不计时与改包秒弹落点。
 - **2026-12-26** 新增 HaloTV 5.3 桌面联动方案（零改包）：`docs/halotv-53-integration.md` + `halotv-53-example.yaml`；覆盖 5.3 出题逻辑、POST-only 题库接口、幼小启蒙题库（146 题）、一键出题与延迟恢复自动化。
 - **2026-10-27** 修「电视关机后还在计时」（云 `state` 也停更，判据换 ADB 实体）；信号源锁 ADB 校验 30s→10s；删除广告拦截看门狗；周报「本周累计」含今日；禁用名单补 CIBN 酷喵（共 7 个娱乐包）；新增「锁 App」。
 - **2026-10-26** Aerial 接管桌面 + 系统包精简 28 个 + 去广告收口。

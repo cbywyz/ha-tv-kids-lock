@@ -6,6 +6,11 @@
 #
 # 需要替换：192.168.8.103（电视 IP）、d45w74hz（桌面「手机扫码设置」页 token）、
 #          0000（儿童模式家长 PIN，建议迁到 secrets.yaml）
+#
+# ⚠️ 三条 kids/config 命令一律不传 allowed：PhoneServer.kidsConfig() 只要表单里出现
+#    allowed 就会覆盖电视端设置页白名单。白名单归电视端维护，HA 不覆盖。
+# ⚠️ 零改包 5.3 标准版没有「点一下秒弹」API：立即出题只是把休息阈值压到 1 分钟，
+#    且 KidsWatch 只在白名单 App / HDMI1 播放源前台计时，停在桌面/屏保永远不出题。
 # ══════════════════════════════════════════════════════════════════════════════
 
 # ───────────────────────── 1. configuration.yaml ─────────────────────────
@@ -15,7 +20,7 @@ rest_command:
     method: POST
     headers:
       X-Aerial-Pin: "0000"          # 建议改为 !secret halotv_pin
-    payload: "kind=kids&enabled=1&block=1&breakRequiresQuiz=1&allowed=input%3Acom.droidlogic.tvinput%2F.services.Hdmi1InputService%2FHW5"
+    payload: "kind=kids&enabled=1&block=1&breakRequiresQuiz=1"
     content_type: "application/x-www-form-urlencoded"
   halotv_kids_start:
     url: "http://192.168.8.103:8790/d45w74hz/api/kids/start"
@@ -46,7 +51,7 @@ rest_command:
     method: POST
     headers:
       X-Aerial-Pin: "0000"
-    payload: "kind=kids&enabled=1&block=1&breakRequiresQuiz=1&breakEvery=1&breakMinutes=5&allowed=input%3Acom.droidlogic.tvinput%2F.services.Hdmi1InputService%2FHW5"
+    payload: "kind=kids&enabled=1&block=1&breakRequiresQuiz=1&breakEvery=1&breakMinutes=5"
     content_type: "application/x-www-form-urlencoded"
   # 恢复默认 30 分钟阈值。⚠️ 不要在弹题瞬间调用，会清掉答题锁和 10 分钟奖励
   halotv_quiz_restore:
@@ -54,7 +59,7 @@ rest_command:
     method: POST
     headers:
       X-Aerial-Pin: "0000"
-    payload: "kind=kids&enabled=1&block=1&breakRequiresQuiz=1&breakEvery=30&breakMinutes=5&allowed=input%3Acom.droidlogic.tvinput%2F.services.Hdmi1InputService%2FHW5"
+    payload: "kind=kids&enabled=1&block=1&breakRequiresQuiz=1&breakEvery=30&breakMinutes=5"
     content_type: "application/x-www-form-urlencoded"
 
 rest:
@@ -106,14 +111,12 @@ rest:
 script:
   halotv_quiz_now:
     alias: "[电视] 立即出题"
-    description: 一键进入儿童模式并把休息阈值临时设为 1 分钟，看满后弹出 5 道题；11 分钟后自动恢复 30 分钟阈值
+    description: 进 HaloTV 儿童模式并把休息阈值临时设为 1 分钟（需 HDMI1 白名单内容正在播放，停桌面不计时）；完全不改动频道锁，11 分钟后自动恢复 30 分钟阈值
     icon: mdi:quiz-outline
     mode: single
     sequence:
-      - action: input_boolean.turn_on
-        target:
-          entity_id: input_boolean.tv_source_lock
       # 直接调 rest_command，不要依赖 tv_halotv_kids_sync（它有电视在线条件，休眠时会跳过）
+      # 也不要打开 input_boolean.tv_source_lock：原本会误开频道锁，答题退出后不会自动解除
       - action: rest_command.halotv_kids_enter
       - action: rest_command.halotv_kids_start
       - action: rest_command.halotv_quiz_arm
@@ -161,14 +164,8 @@ automation:
       - platform: state
         entity_id: sensor.halotv_kids_state
         to: "休息中/待答题"
-    condition:
-      - condition: state
-        entity_id: input_boolean.tv_source_lock
-        state: "on"
+    # 不依赖频道锁：频道锁关着时也必须恢复 breakEvery，否则下次出题阈值一直停在 1 分钟
     action:
       - delay: "00:11:00"           # 等 4/5 答题 + 10 分钟奖励走完，避免清掉 allowUntil
-      - condition: state
-        entity_id: input_boolean.tv_source_lock
-        state: "on"
       - action: rest_command.halotv_quiz_restore
     mode: restart

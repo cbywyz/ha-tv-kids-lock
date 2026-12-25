@@ -69,14 +69,15 @@
 |---|---|---|
 | GET | `/api/state` | 返回 `kids.active` / `kids.lock` / `kids.breakEvery` 等，给 HA `rest` 传感器用 |
 | GET | `/api/diagnostics` | `watching` / `due_in_ms` / `lock` / `route` / `quiz_due` / `guard_bound`，排查首选 |
-| POST | `/api/kids/config` | `kind=kids&enabled=1&block=1&breakRequiresQuiz=1&breakEvery=30&breakMinutes=5&allowed=...` |
+| POST | `/api/kids/config` | `kind=kids&enabled=1&block=1&breakRequiresQuiz=1&breakEvery=30&breakMinutes=5`（**不传 `allowed`**） |
 | POST | `/api/kids/start` | 主动进入儿童模式（无需 PIN） |
 | POST | `/api/kids/leave` | 退出儿童模式（需 PIN） |
 | POST | `/api/kids/allow` | `minutes=N` 或 `minutes=`（到当天结束），需 PIN |
 | POST | `/api/kids/unlock` | 家长解锁答题锁 |
 | POST | `/api/kids/questions` | **5.3 改为 POST-only**（GET 404），表单 `action=list/bank/edit/remove/save/select`，需 PIN 与 `revision` 乐观锁 |
 
-`allowed` 白名单示例（只留 HDMI1）：`input%3Acom.droidlogic.tvinput%2F.services.Hdmi1InputService%2FHW5`（URL 编码后的 `input:com.droidlogic.tvinput/.services.Hdmi1InputService/HW5`）。
+`PhoneServer.kidsConfig()` 里 `allowed` 只要出现在表单里就会被 `f["allowed"]?.split('\n')` 覆盖当前白名单；不传才走 `Restricted.allowedFor(kind)` 保留电视端设置。所以 **HA 侧任何 `/api/kids/config` 命令都不要带 `allowed`**，白名单归电视端手机设置页维护。
+白名单示例（只留 HDMI1）：`input:com.droidlogic.tvinput/.services.Hdmi1InputService/HW5`（URL 编码 `input%3Acom.droidlogic.tvinput%2F.services.Hdmi1InputService%2FHW5`）。
 
 ---
 
@@ -123,9 +124,10 @@ r = post({'action': 'edit', 'revision': rev, 'enabled': '1', 'selected': '0',
 - `rest_command`：`halotv_kids_enter` / `halotv_kids_start` / `halotv_kids_leave` / `halotv_kids_allow` / `halotv_kids_questions_save` / `halotv_quiz_arm` / `halotv_quiz_restore`。
 - 自动化 `tv_halotv_kids_sync`：`input_boolean.tv_source_lock` 变化 → 进/出儿童模式。
   ⚠️ 原版带 `media_player.android_tv_192_168_8_103` 的 `playing/paused/idle/on` 条件；**电视休眠或该实体 unavailable 时不会同步**。这是「一键出题」第一版失败的根因，所以按钮脚本必须直接调 `rest_command.halotv_kids_enter` + `halotv_kids_start`，别绕自动化。
-- 脚本 `script.halotv_quiz_now`（立即出题）：开总开关 → `halotv_kids_enter` → `halotv_kids_start` → `halotv_quiz_arm`（`breakEvery=1`），约 1 分钟后弹题。
+- 脚本 `script.halotv_quiz_now`（立即出题）：**不碰 `input_boolean.tv_source_lock`** → `halotv_kids_enter` → `halotv_kids_start` → `halotv_quiz_arm`（`breakEvery=1`）。⚠️ 零改包下这不是「秒弹」：只有白名单 App / HDMI1 播放源前台连续观看约 1 分钟才弹题；停在 HaloTV 桌面 / 小米原生桌面 / 屏保时 `watching=false`，永远不出题。
 - 脚本 `script.halotv_quiz_exit`（退出答题）：`halotv_kids_leave` → `halotv_quiz_restore`（`breakEvery=30`）。
-- 自动化 `halotv_quiz_auto_restore`：`sensor.halotv_kids_state` 变为「休息中/待答题」后延迟 **11 分钟** 调 `halotv_quiz_restore`，`mode: restart`。
+- 自动化 `halotv_quiz_auto_restore`：`sensor.halotv_kids_state` 变为「休息中/待答题」后延迟 **11 分钟** 调 `halotv_quiz_restore`，`mode: restart`，**不依赖频道锁**。
+- 旧 ADB 禁用娱乐 App 自动化 `tv_app_lock_adb`（`automation.dian_shi_suo_ding_qi_jian_jin_yong_yu_le_app`）已停用：HaloTV 5.3 桌面白名单已接管，继续 `pm disable-user` 会误禁白名单内的云视听/极光/CIBN。
 
 ---
 
@@ -150,6 +152,26 @@ val next = if (sessionChanged) usage.copy(allowUntil = 0, breakUntil = 0, contin
 ### 坑 3：`scripts.yaml` 顶层缩进
 
 脚本键必须 **0 空格缩进**。追加到已有脚本后面时多留 2 空格会变成上一个脚本的非法子选项，HA 报 `not a valid option at 'halotv_quiz_now'`，脚本实体 404。改完用 `yaml.safe_load` 校验 top-level key 数再重载。
+
+### 坑 4：HA 硬编码 `allowed=` 会反复清空电视端白名单
+
+`PhoneServer.kidsConfig()` 见到 `allowed` 就覆盖；之前 HA 三条 payload 写死 `allowed=...HDMI1`，用户在电视端设的云视听/极光/CIBN 过一会儿就被打回只剩 HDMI1。已全部删除 `allowed=`，并验证 `kids_enter` / `kids_start` / `quiz_arm` / `quiz_restore` 四步后白名单 4 项不变。
+
+### 坑 5：桌面 / 屏保 / 原生桌面不计时（`KidsWatch.kt`）
+
+```kotlin
+val external = Restricted.active && interactive && !homeInFront && !AerialDream.showing &&
+    Restricted.lock == null
+val confirmedWatching = watching && front != null && ... &&
+    (front.pkg in Restricted.allowedPackages || front.pkg in Restricted.sourcePlayers ||
+        AppCatalog.loaded.any { it.packageName == front.pkg })
+```
+
+`homeInFront` 在 HaloTV 自己的 `MainActivity` resume 时为 `true`，所以停在桌面时无论 `breakEvery` 多小都不累计 `continuousMs`。`HomeGuardService` 反复把小米原生桌面拉回 Aerial 时同理。`route=on_home` + `watching=false` 就是「点了立即出题没反应」的诊断特征。
+
+### 坑 6：旧 ADB 锁 App 与桌面白名单打架
+
+频道锁启动后曾跑 `pm disable-user` 禁娱乐 App。启用 5.3 桌面白名单后必须停用，否则会把白名单内的云视听/极光/CIBN 一起禁掉。
 
 ---
 
@@ -210,15 +232,25 @@ cards:
 
 1. `GET /api/state` 的 `kids.enabled=true`；`GET /api/kids/questions(action=list)` 显示 3 套题库、`enabled=true, selected=0`。
 2. HA 切 `input_boolean.tv_source_lock = on` → 电视 `kids.active=true`；`off` → `kids.active=false`（连续 3 轮）。
-3. 电视停在数据线播放（HDMI1），`GET /api/diagnostics` 中 `watching=true`、`due_in_ms` 递减。
-4. 点「立即出题」→ `breakEvery=1` → 约 60~80 秒 `lock=break` → 电视画面出现「趣味答题」5 题，**并保持不消失**；`screencap` 确认题面。
+3. 电视停在白名单内容或 HDMI1 播放源（**不能停在桌面**），`GET /api/diagnostics` 中 `watching=true`、`due_in_ms` 递减；停桌面时应为 `route=on_home`、`watching=false`。
+4. 点「立即出题」前确认频道锁未被改动；在白名单内容前台 → `breakEvery=1` → 约 60~80 秒 `lock=break` → 电视画面出现「趣味答题」5 题，**并保持不消失**；`screencap` 确认题面（`uiautomator dump` 抓不到 Compose 题面文本）。
 5. 11 分钟后 `halotv_quiz_auto_restore` 把 `breakEvery` 恢复 30；或点「退出答题」立即恢复且 `kids.active=false`。
 6. 电视重启 / ADB 掉了：HaloTV 白名单与锁桌面不依赖 ADB；`keep_adb=true` 时 Guard 可拉回 5555（见 [keep-adb-alive.md](keep-adb-alive.md)）。
 
 ---
 
-## 9. 如果一定要「点一下秒弹」
+## 9. 改包路线：让 HA 真正「点一下秒弹」
 
-5.3 标准版**没有** `POST /api/kids/quiz`，`ConfigReceiver` 的 `kids_continuous_minutes` 等诊断捷径要求 `BuildConfig.DIAG`，标准版忽略。零改包下只能把 `breakEvery` 临时压到 1 分钟，等一个 10s tick 触发。
+5.3 标准版**没有** `POST /api/kids/quiz`；`ConfigReceiver` 的 `kids_continuous_minutes` 等诊断捷径要求 `BuildConfig.DIAG`，标准版忽略。零改包下只能把 `breakEvery` 临时压到 1 分钟并等白名单内容连续观看，桌面/屏保不计时，因此无法做到字面秒弹。
 
-真要字面「秒弹」，只能 fork [Null9797/halo-tv](https://github.com/Null9797/halo-tv) 在 `PhoneServer.kt` 增加 `POST /api/kids/quiz`（直接置 `KidsLock.Break(Long.MAX_VALUE)` + `KidsWatch.poke()`）并云构建。注意现装官方签名与自构建不同，需卸载重装（会丢本地配置与题库，需重新导入）或取得原签名。
+确定改包时按下面落点做（源码基准 `HaloTV-5.3-source.zip` / `app.halotv.launcher` `versionCode=442`）：
+
+1. `app/src/main/java/app/orchard/tv/wallpaper/PhoneServer.kt`：
+   - 在 `serve()` 的 PIN 校验里把 `/api/kids/quiz` 加入 `profileCommand`（或按 `parentCommand` 要求 PIN，建议要求 `X-Aerial-Pin`）；
+   - 新增 `session.method == Method.POST && path == "/api/kids/quiz"` 分支：在 `onMain` 里确保 `Restricted.active`（必要时 `Restricted.start()`），然后 `Restricted.saveUsage(Restricted.usage.copy(breakUntil = Long.MAX_VALUE))`、`Restricted.lock = KidsLock.Break(Long.MAX_VALUE)`、`KidsWatch.poke()`，返回 `json(state())`。
+   - 注意 `KidsMode.kt` 的题面挂载条件：`if (current is KidsLock.Break && current.untilMs == Long.MAX_VALUE && !granting) QuizPanel(...)`，所以 `untilMs` 必须是 `Long.MAX_VALUE`；`KidsWatch.tick()` 里 `lock != null` 会触发 `delivery.attempt` 把 HaloTV Home 拉到前台，题面即可显示。
+   - 同时补 `POST /api/kids/quiz/dismiss`（或直接复用 `POST /api/kids/unlock` + `Restricted.completeQuiz()`），避免家长无法收题。
+2. `app/src/main/java/app/orchard/tv/ui/home/KidsMode.kt` / `QuizPanel.kt`：确认 `QuizPanel` 在 `homeInFront` 状态下也会显示（当前 `KidsWatch.tick()` 的 `lock != null` 且 `homeInFront` 分支会 `delivery.home()` 并 `cancelReminder`，题面由 `KidsMode` 渲染，需真机截图复核）。
+3. HA 侧把 `halotv_quiz_now` 改成直接调 `rest_command.halotv_quiz_trigger`（POST `/api/kids/quiz`），删除 `halotv_quiz_arm` 与 `halotv_quiz_auto_restore` 的 1 分钟/11 分钟绕法；`halotv_quiz_exit` 调 `/api/kids/quiz/dismiss` + `/api/kids/leave`。
+4. 构建与安装：云构建（GitHub Actions）产签名 APK；现装官方签名与自构建不同，**需卸载重装**，会丢本地配置与自建题库 → 先 `POST /api/kids/questions` 导出 3 套题库 JSON 备份，装完重新导入。token 由 `PhoneAccess.token(context)` 生成，重装后会变，需同步更新 HA 全部 URL。
+5. 验收：电视停在 HaloTV 桌面时点 HA「立即出题」→ 1 秒内出现「趣味答题」题面，频道锁不变，音量不变。
