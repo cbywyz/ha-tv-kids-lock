@@ -1,0 +1,174 @@
+# ══════════════════════════════════════════════════════════════════════════════
+# HaloTV 5.3 桌面 × HA 儿童锁联动（零改包示例）
+# 适用：app.halotv.launcher 5.3 (versionCode=442) + HA 2026.9
+# 说明：把下面 4 个顶层段分别并入 configuration.yaml / scripts.yaml / automations.yaml
+#       详细原理、题库上传与排错见 docs/halotv-53-integration.md
+#
+# 需要替换：192.168.8.103（电视 IP）、d45w74hz（桌面「手机扫码设置」页 token）、
+#          0000（儿童模式家长 PIN，建议迁到 secrets.yaml）
+# ══════════════════════════════════════════════════════════════════════════════
+
+# ───────────────────────── 1. configuration.yaml ─────────────────────────
+rest_command:
+  halotv_kids_enter:
+    url: "http://192.168.8.103:8790/d45w74hz/api/kids/config"
+    method: POST
+    headers:
+      X-Aerial-Pin: "0000"          # 建议改为 !secret halotv_pin
+    payload: "kind=kids&enabled=1&block=1&breakRequiresQuiz=1&allowed=input%3Acom.droidlogic.tvinput%2F.services.Hdmi1InputService%2FHW5"
+    content_type: "application/x-www-form-urlencoded"
+  halotv_kids_start:
+    url: "http://192.168.8.103:8790/d45w74hz/api/kids/start"
+    method: POST
+  halotv_kids_leave:
+    url: "http://192.168.8.103:8790/d45w74hz/api/kids/leave"
+    method: POST
+    headers:
+      X-Aerial-Pin: "0000"
+  halotv_kids_allow:
+    url: "http://192.168.8.103:8790/d45w74hz/api/kids/allow"
+    method: POST
+    headers:
+      X-Aerial-Pin: "0000"
+    payload: "minutes={{ minutes }}"
+    content_type: "application/x-www-form-urlencoded"
+  halotv_kids_questions_save:
+    url: "http://192.168.8.103:8790/d45w74hz/api/kids/questions"
+    method: POST
+    headers:
+      X-Aerial-Pin: "0000"
+    payload: "{{ payload }}"
+    content_type: "application/x-www-form-urlencoded"
+
+  # 一键出题：临时把连续观看阈值压到 1 分钟（5.3 标准版无直接弹题 API）
+  halotv_quiz_arm:
+    url: "http://192.168.8.103:8790/d45w74hz/api/kids/config"
+    method: POST
+    headers:
+      X-Aerial-Pin: "0000"
+    payload: "kind=kids&enabled=1&block=1&breakRequiresQuiz=1&breakEvery=1&breakMinutes=5&allowed=input%3Acom.droidlogic.tvinput%2F.services.Hdmi1InputService%2FHW5"
+    content_type: "application/x-www-form-urlencoded"
+  # 恢复默认 30 分钟阈值。⚠️ 不要在弹题瞬间调用，会清掉答题锁和 10 分钟奖励
+  halotv_quiz_restore:
+    url: "http://192.168.8.103:8790/d45w74hz/api/kids/config"
+    method: POST
+    headers:
+      X-Aerial-Pin: "0000"
+    payload: "kind=kids&enabled=1&block=1&breakRequiresQuiz=1&breakEvery=30&breakMinutes=5&allowed=input%3Acom.droidlogic.tvinput%2F.services.Hdmi1InputService%2FHW5"
+    content_type: "application/x-www-form-urlencoded"
+
+rest:
+  - resource: "http://192.168.8.103:8790/d45w74hz/api/state"
+    scan_interval: 8                # 30s 同步太慢，8s 体感合适
+    timeout: 8
+    binary_sensor:
+      - name: "HaloTV Kids Active"
+        unique_id: halotv_kids_active
+        value_template: "{{ 'on' if value_json.kids.active else 'off' }}"
+        device_class: running
+    sensor:
+      - name: "HaloTV Kids State"
+        unique_id: halotv_kids_state
+        value_template: >-
+          {% set k = value_json.kids %}
+          {% if not k.active %}未进入儿童模式
+          {% elif k.lock == 'quiz_limit' %}答题次数已用完
+          {% elif k.lock == 'day' %}今日时长已满
+          {% elif k.lock == 'late' %}不在允许时段
+          {% elif k.lock == 'break' %}休息中/待答题
+          {% else %}儿童模式运行中{% endif %}
+        json_attributes_path: "$.kids"
+        json_attributes:
+          - enabled
+          - active
+          - kind
+          - lock
+          - pinSet
+          - usedMin
+          - limitMin
+          - allowUntil
+          - startMinute
+          - endMinute
+          - breakEvery
+          - breakMinutes
+          - breakRequiresQuiz
+          - quizDailyLimit
+          - quizStage
+          - quizSubject
+          - quizRewardMax
+          - quizQuestionCount
+          - quizPassCount
+          - allowed
+          - guard
+
+# ───────────────────────── 2. scripts.yaml ─────────────────────────
+# ⚠️ 顶层脚本键必须 0 空格缩进，切勿追加成上一个脚本的子选项
+script:
+  halotv_quiz_now:
+    alias: "[电视] 立即出题"
+    description: 一键进入儿童模式并把休息阈值临时设为 1 分钟，看满后弹出 5 道题；11 分钟后自动恢复 30 分钟阈值
+    icon: mdi:quiz-outline
+    mode: single
+    sequence:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.tv_source_lock
+      # 直接调 rest_command，不要依赖 tv_halotv_kids_sync（它有电视在线条件，休眠时会跳过）
+      - action: rest_command.halotv_kids_enter
+      - action: rest_command.halotv_kids_start
+      - action: rest_command.halotv_quiz_arm
+
+  halotv_quiz_exit:
+    alias: "[电视] 退出答题并恢复"
+    description: 退出 HaloTV 儿童模式并清除答题锁，恢复 30 分钟出题阈值，保持频道锁定
+    icon: mdi:lock-open-variant-outline
+    mode: single
+    sequence:
+      - action: rest_command.halotv_kids_leave
+      - action: rest_command.halotv_quiz_restore
+
+# ───────────────────────── 3. automations.yaml ─────────────────────────
+automation:
+  - id: tv_halotv_kids_sync
+    alias: "[电视] HaloTV 儿童模式跟随电视锁"
+    trigger:
+      - platform: state
+        entity_id: input_boolean.tv_source_lock
+      - platform: homeassistant
+        event: start
+      - platform: state
+        entity_id: media_player.android_tv_192_168_8_103
+        from: ['unavailable', 'unknown']
+        to: ['playing', 'paused', 'idle', 'on']
+    condition:
+      - condition: state
+        entity_id: media_player.android_tv_192_168_8_103
+        state: ['playing', 'paused', 'idle', 'on']
+    action:
+      - if:
+          - condition: state
+            entity_id: input_boolean.tv_source_lock
+            state: 'on'
+        then:
+          - service: rest_command.halotv_kids_enter
+          - service: rest_command.halotv_kids_start
+        else:
+          - service: rest_command.halotv_kids_leave
+
+  - id: halotv_quiz_auto_restore
+    alias: "[电视] 一键出题后恢复30分钟阈值"
+    trigger:
+      - platform: state
+        entity_id: sensor.halotv_kids_state
+        to: "休息中/待答题"
+    condition:
+      - condition: state
+        entity_id: input_boolean.tv_source_lock
+        state: "on"
+    action:
+      - delay: "00:11:00"           # 等 4/5 答题 + 10 分钟奖励走完，避免清掉 allowUntil
+      - condition: state
+        entity_id: input_boolean.tv_source_lock
+        state: "on"
+      - action: rest_command.halotv_quiz_restore
+    mode: restart
