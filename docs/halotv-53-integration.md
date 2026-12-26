@@ -4,6 +4,8 @@
 > 电视端桌面：`app.halotv.launcher` **HaloTV 5.3**（`versionCode=442`，主 Activity `app.orchard.tv.MainActivity`）。
 > 全程**零改包**：不改桌面 APK、不重签名，只用 5.3 自带的局域网管理 HTTP 接口。
 > 配套可粘贴 YAML 见仓库根目录 [`halotv-53-example.yaml`](../halotv-53-example.yaml)。
+>
+> **2026-12-26 更新**：电视端现已切换为改包版 [`cbywyz/halo-tv-kids-ha`](https://github.com/cbywyz/halo-tv-kids-ha)（kids-v5.3.8）。它提供 `POST /api/kids/ha/quiz` 直接秒弹题（可带 `stage/subject/difficulty/questionCount/passCount`）、`POST /api/kids/ha/quiz/dismiss` 收题，第 9 节的改包落点已落地，不再需要 1 分钟阈值与 11 分钟延迟恢复的绕法；HA 接线见该仓库的 [HA-INTEGRATION.md](https://github.com/cbywyz/halo-tv-kids-ha/blob/main/HA-INTEGRATION.md)。本文以下保留原版 5.3 零改包方案的完整记录，供不换包时参考。
 
 ---
 

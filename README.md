@@ -3,6 +3,8 @@
 > 不改电视系统、不装电视端 App，管控放在电视**外面**——孩子拿遥控器无解。
 >
 > 方案与品牌无关：小米、索尼、TCL、Apple TV、各类电视盒子……只要电视能接入 Home Assistant，这套教程就能直接套用。**本文以小米电视为例**，其它品牌只是接入方式不同（见「三、准备工作」对照表），自动化部分完全通用。
+>
+> 电视端装了 HaloTV 5.3 桌面的，还能把桌面儿童模式 + 趣味答题接进 HA：推荐用改包版 [`halo-tv-kids-ha`](https://github.com/cbywyz/halo-tv-kids-ha)，HA 一条命令秒弹题并指定题型 / 难度 / 题量；原版 5.3 零改包方案也保留。见 [5.5 节](#55-联动电视端-halotv-53-桌面可选自带题库--答题)。
 
 本仓库五个文件：
 
@@ -12,12 +14,13 @@
 | `tv_lock_automations.yaml` | 23 条自动化合集，可直接粘贴 |
 | `helpers-example.yaml` | 辅助元素（helper）定义 |
 | `scripts-example.yaml` | 5 个家长一键情景脚本 |
-| `halotv-53-example.yaml` | 可选：电视端 HaloTV 5.3 桌面联动（自带题库 + 答题 + 一键出题）示例，零改包 |
+| `halotv-53-example.yaml` | 可选：电视端 HaloTV 5.3 桌面联动（原版零改包示例；改包版见 5.5 节路线 A） |
 
-基础篇（音量锁 / 信号源锁 / 定时锁）看第三～五章；进阶玩法（每日配额 / 分时段 / 续杯 / 周报）看 [docs/advanced.md](docs/advanced.md)。电视装了 HaloTV 5.3 桌面、想让 HA 直接用它的儿童模式和题库，看 [5.5 节](#55-联动电视端-halotv-53-桌面可选自带题库--答题) 与 [docs/halotv-53-integration.md](docs/halotv-53-integration.md)。**只想快速上手，只做基础篇就够。**
+基础篇（音量锁 / 信号源锁 / 定时锁）看第三～五章；进阶玩法（每日配额 / 分时段 / 续杯 / 周报）看 [docs/advanced.md](docs/advanced.md)。电视装了 HaloTV 5.3 桌面、想让 HA 直接用它的儿童模式和题库，看 [5.5 节](#55-联动电视端-halotv-53-桌面可选自带题库--答题)：**改包版 `halo-tv-kids-ha`（推荐，HA 直接秒弹题）** 与 **原版零改包方案**（详见 [docs/halotv-53-integration.md](docs/halotv-53-integration.md)）。**只想快速上手，只做基础篇就够。**
 
 ## 相关仓库（同一系列教程）
 
+- [halo-tv-kids-ha](https://github.com/cbywyz/halo-tv-kids-ha) —— HaloTV 5.3 儿童答题 × Home Assistant 改包版：随时秒弹题、指定题型 / 难度 / 题量 / 过关数，内置数一数 / 看图识物 / 猜谜语 + 家长大班题库
 - [ha-qqmusic-checkin](https://github.com/cbywyz/ha-qqmusic-checkin) —— QQ音乐超级会员福利站每日签到：纯标准库脚本 + HA 一键部署 + 总览子视图 + 凭证状态卡
 - [phicomm-t1-android-tv](https://github.com/cbywyz/phicomm-t1-android-tv) —— 斐讯 T1 盒子接入 HA：adb 遥控面板 / 折叠数字键盘 / **中文输入** / 开机优化（同一套 HA 底座，接进来直接套本仓库管控）
 - [ha-midea-hualing-ac](https://github.com/cbywyz/ha-midea-hualing-ac) —— 美的/华凌空调接入 HA
@@ -74,7 +77,7 @@
 | 信号源 | 锁定即**无条件强切** + ADB 10s 校验兜底 | 不信任电视上报的 `source`（会停更） |
 | 定时锁 | HA 原生 `timer` 倒计时到点开锁 | 手动锁永不自动解除 |
 
-> 可选增强：若电视端装了 HaloTV 5.3 桌面，可通过它自带的局域网管理接口把 HA 总开关同步进桌面儿童模式与自建题库，**不改 APK**（见 [5.5 节](#55-联动电视端-halotv-53-桌面可选自带题库--答题)）。此时 HA 管策略与强切，桌面管白名单、计时与答题体验。
+> 可选增强：若电视端装了 HaloTV 5.3 桌面，可把 HA 总开关同步进桌面儿童模式与自建题库（见 [5.5 节](#55-联动电视端-halotv-53-桌面可选自带题库--答题)）：推荐用改包版 [`halo-tv-kids-ha`](https://github.com/cbywyz/halo-tv-kids-ha)，HA 可直接 `POST /api/kids/ha/quiz` 秒弹题；原版 5.3 可用零改包接口同步。此时 HA 管策略与强切，桌面管白名单、计时与答题体验。
 
 ## 三、准备工作
 
@@ -234,16 +237,48 @@ HA 的 `timer` 是墙钟，电视关机也照走——孩子关电视出去玩�
 
 ### 5.5 联动电视端 HaloTV 5.3 桌面（可选：自带题库 + 答题）
 
-如果电视装了 [HaloTV 5.3](https://github.com/Null9797/halo-tv)（`app.halotv.launcher`）当桌面，可以让 HA 与本仓库的 `input_boolean.tv_source_lock` **零改包**对接它自带的儿童模式与答题系统：
+如果电视装了 [HaloTV 5.3](https://github.com/Null9797/halo-tv)（`app.halotv.launcher`）当桌面，可以让 HA 与本仓库的 `input_boolean.tv_source_lock` 对接它自带的儿童模式与答题系统。有两条路线：
+
+**路线 A（推荐）：改包版 [`cbywyz/halo-tv-kids-ha`](https://github.com/cbywyz/halo-tv-kids-ha)——HA 直接秒弹题**
+
+电视安装该仓库 Release 里的 `HaloTV-5.3-kids-ha-standard-jp.apk`（基于官方 5.3，固定签名覆盖安装不丢数据；**第一次从官方版切换需先卸载并备份**，步骤见其 [HA-INTEGRATION.md](https://github.com/cbywyz/halo-tv-kids-ha/blob/main/HA-INTEGRATION.md)）。它在官方 5.3 上只加了一条 HA 答题桥：
+
+- **随时秒弹**：`POST /api/kids/ha/quiz` 立刻弹出「趣味答题」，不管电视停在 HaloTV 桌面、屏保还是白名单 App / HDMI1 前台；不用再把 `breakEvery` 压到 1 分钟，也没有「停桌面不出题」「弹题瞬间恢复规则把题面清掉」的坑。答题通过照常走官方奖励逻辑（默认 5 题答对 4 题奖 10 分钟续看）。
+- **指定一轮的出题参数**（表单可选，不传沿用电视当前设置）：`stage` 学段、`subject` 题型、`difficulty` 难度、`questionCount` 题量、`passCount` 过关数。题型在内置题（`0` 综合 / `1` 数学 / `2` 英语 / `3` 古诗 / `4` 生活常识 / `5` 逻辑推理 / `6` 自然科学）之外，多了家长自定义的 `7` 大班第一学期（全套）、`8` 20 以内加减、`9` 声母认读、`10` 简单偏旁部首。**大班全套 = 家长大班 146 题 + 内置看图识物 25 + 数一数 79 = 250 题同一池**；自定义题型不分难度；综合只出内置题，不混家长库。
+- **收题**：`POST /api/kids/ha/quiz/dismiss`（带 `leave=1` 同时退出儿童模式；不给奖励、不扣次数）。
+- **朗读**：答题页用百度 TTS 自动读题，只申请音频焦点、只用电视当前音量，**不改音量**。
+- **固定 token / PIN**：首次生成 token 固定为 `d45w74hz`、启动恢复 PIN `0000`，已有 HA 配置与二维码不用改。
+- **HA 侧改动**：`halotv_quiz_now` 只需一条 `rest_command.halotv_quiz_trigger`；`halotv_quiz_exit` 调 `dismiss` + `kids/leave`；删掉 `halotv_quiz_auto_restore` 的 11 分钟延迟恢复。`input_select.halotv_quiz_subject` 新增 4 个自定义题型，自动化 `halotv_quiz_difficulty_label` 会同步难度文案（自定义题型显示「不分难度」）。
+
+```yaml
+rest_command:
+  halotv_quiz_trigger:
+    url: "http://192.168.8.103:8790/d45w74hz/api/kids/ha/quiz"
+    method: POST
+    headers:
+      X-Aerial-Pin: "0000"          # 建议改为 !secret halotv_pin
+    payload: "stage=5&subject=7&difficulty=0&questionCount=5&passCount=4"
+    content_type: "application/x-www-form-urlencoded"
+  halotv_quiz_dismiss:
+    url: "http://192.168.8.103:8790/d45w74hz/api/kids/ha/quiz/dismiss"
+    method: POST
+    headers:
+      X-Aerial-Pin: "0000"
+```
+
+完整配置、备份 / 恢复与验收判据见 [HA-INTEGRATION.md](https://github.com/cbywyz/halo-tv-kids-ha/blob/main/HA-INTEGRATION.md)。
+
+**路线 B：原版 5.3 零改包**
+
+不换官方 APK，只用 5.3 自带的局域网管理接口（`http://<电视IP>:8790/<token>/api/...` + `X-Aerial-Pin` 请求头；HA 用 `rest` 读状态、`rest_command` 下发 `kids/start`、`kids/leave`、`kids/config`）：
 
 - **分工**：HA 仍是总开关（信号源锁 / 定时 / 配额 / 作业模式 / 周报）；HaloTV 负责桌面白名单、连续观看计时、弹 `QuizPanel` 与答题解锁。
-- **通道**：桌面「手机扫码设置」页的 `http://<电视IP>:8790/<token>/api/...` + `X-Aerial-Pin` 请求头；HA 用 `rest` 读状态、`rest_command` 下发 `kids/start`、`kids/leave`、`kids/config`。
 - **触发方式**：必须**主动进入**儿童模式（不存在「普通桌面看满 X 分钟自动切儿童模式」）；进入后连续观看满 `breakEvery`（默认 30 分钟）才弹 5 道题，答对 4 题奖 10 分钟续看。桌面 / 屏保 / 息屏不计时。
-- **题库**：5.3 支持最多 6 套 / 1000 题，自建题库可为幼小启蒙（20 以内加减 + 声母认读 + 简单偏旁），通过 `POST /api/kids/questions`（5.3 改为 POST-only）上传。
-- **一键出题**：5.3 标准版没有直接弹题 API，靠把 `breakEvery` 临时压到 1 分钟实现；且**只有白名单 App / HDMI1 播放源前台连续观看约 1 分钟才弹题**，停在桌面 / 屏保 / 原生桌面时 `watching=false` 永远不出题，所以零改包做不到字面「秒弹」。**别在弹题瞬间恢复 30 分钟**（会触发 `chooseRules` 重置 usage 把答题锁清掉），应延迟 11 分钟恢复；「立即出题」脚本也不要碰频道锁。
+- **题库**：5.3 支持最多 6 套 / 1000 题，自建题库可为幼小启蒙（20 以内加减 + 声母认读 + 简单偏旁），通过 `POST /api/kids/questions`（5.3 改为 POST-only，需 PIN 与 `revision` 乐观锁）上传。
+- **一键出题**：原版 5.3 标准版没有直接弹题 API，靠把 `breakEvery` 临时压到 1 分钟实现；且**只有白名单 App / HDMI1 播放源前台连续观看约 1 分钟才弹题**，停在桌面 / 屏保 / 原生桌面时 `watching=false` 永远不出题。**别在弹题瞬间恢复 30 分钟**（会触发 `chooseRules` 重置 usage 把答题锁清掉），应延迟 11 分钟恢复；「立即出题」脚本也不要碰频道锁。
 - **白名单归电视端**：HA 所有 `/api/kids/config` 命令**都不传 `allowed`**，否则会把电视设置页的白名单覆盖掉；旧的「ADB 禁用娱乐 App」自动化应停用（已停用），由 HaloTV 桌面白名单接管。
 
-完整原理、接口表、题库格式、YAML、面板按钮与验收清单见 [docs/halotv-53-integration.md](docs/halotv-53-integration.md)；可直接粘贴的配置在 [`halotv-53-example.yaml`](halotv-53-example.yaml)。真要字面「点一下秒弹」，按文档第 9 节的改包落点改 `PhoneServer.kt` 并云构建。
+原版零改包方案的完整原理、接口表、题库格式、YAML、面板按钮与验收清单见 [docs/halotv-53-integration.md](docs/halotv-53-integration.md)；可直接粘贴的配置在 [`halotv-53-example.yaml`](halotv-53-example.yaml)。
 
 ## 六、进阶玩法（概览）
 
@@ -287,10 +322,11 @@ entities:
 - 🔌 [让 ADB 一直可用](docs/keep-adb-alive.md) —— 固化 persist 端口 + 三步验收 + 单会话陷阱，信号源锁 / App 锁的 ADB 通道前提。
 - 📌 [踩坑记录（23 条）](docs/troubleshooting.md) —— 云通道丢指令、`source` 缓存、0.5% 死区、Jinja `{{ set }}` 坑、ADB 单会话、`remote.*` 静默不执行、云 `state` 停更……排错前先翻。
 - 🔧 [小米电视系统级折腾](docs/xiaomi-system-tweaks.md) —— 去广告（28 包禁用）、Aerial 极简桌面、信号源键修复、personalDNSfilter 兜底（已废弃说明保留）。全部走 ADB、可逆。
-- 🎯 [HaloTV 5.3 桌面 × HA 联动](docs/halotv-53-integration.md) —— 零改包接通自带儿童模式与题库：出题逻辑、HTTP 接口、大班启蒙题库、白名单防覆盖、桌面不计时、一键出题与延迟恢复、改包秒弹落点；配套 [`halotv-53-example.yaml`](halotv-53-example.yaml)。
+- 🎯 [HaloTV 5.3 桌面 × HA 联动](docs/halotv-53-integration.md) —— 原版零改包接通自带儿童模式与题库：出题逻辑、HTTP 接口、题库格式、白名单防覆盖、一键出题与延迟恢复；**改包版 [`halo-tv-kids-ha`](https://github.com/cbywyz/halo-tv-kids-ha)** 让 HA 直接秒弹题并可指定题型 / 难度 / 题量 / 过关数（大班 250 题、答题朗读），见 [5.5 节路线 A](#55-联动电视端-halotv-53-桌面可选自带题库--答题)；原版示例 [`halotv-53-example.yaml`](halotv-53-example.yaml)。
 
 ## 九、更新日志
 
+- **2026-12-26（改包版接入）** 5.5 节补充改包版路线：`cbywyz/halo-tv-kids-ha`（kids-v5.3.8）支持 HA `POST /api/kids/ha/quiz` 随时秒弹题，并可指定学段 / 题型 / 难度 / 题量 / 过关数，`/dismiss` 收题；新增家长自定义题型（大班第一学期全套 = 家长 146 题 + 内置看图识物 25 + 数一数 79 = 250 题）、题量精简为 5–100 / 答完本题型 / 无限制、答题朗读；原版零改包方案保留为路线 B。
 - **2026-12-26（晚）** 修正 HaloTV 5.3 联动：HA 所有 `kids/config` 不再传 `allowed`（防覆盖电视端白名单）；「立即出题」不再误开频道锁；延迟恢复不再依赖频道锁；停用旧 ADB 禁用娱乐 App 自动化；文档补充桌面不计时与改包秒弹落点。
 - **2026-12-26** 新增 HaloTV 5.3 桌面联动方案（零改包）：`docs/halotv-53-integration.md` + `halotv-53-example.yaml`；覆盖 5.3 出题逻辑、POST-only 题库接口、幼小启蒙题库（146 题）、一键出题与延迟恢复自动化。
 - **2026-10-27** 修「电视关机后还在计时」（云 `state` 也停更，判据换 ADB 实体）；信号源锁 ADB 校验 30s→10s；删除广告拦截看门狗；周报「本周累计」含今日；禁用名单补 CIBN 酷喵（共 7 个娱乐包）；新增「锁 App」。

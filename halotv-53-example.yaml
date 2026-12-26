@@ -1,8 +1,9 @@
 # ══════════════════════════════════════════════════════════════════════════════
-# HaloTV 5.3 桌面 × HA 儿童锁联动（零改包示例）
+# HaloTV 5.3 桌面 × HA 儿童锁联动（原版零改包示例）
 # 适用：app.halotv.launcher 5.3 (versionCode=442) + HA 2026.9
 # 说明：把下面 4 个顶层段分别并入 configuration.yaml / scripts.yaml / automations.yaml
 #       详细原理、题库上传与排错见 docs/halotv-53-integration.md
+# 改包版（cbywyz/halo-tv-kids-ha，HA 直接 POST /api/kids/ha/quiz 秒弹题）接线见其 HA-INTEGRATION.md
 #
 # 需要替换：192.168.8.103（电视 IP）、d45w74hz（桌面「手机扫码设置」页 token）、
 #          0000（儿童模式家长 PIN，建议迁到 secrets.yaml）
