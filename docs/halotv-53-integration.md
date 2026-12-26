@@ -1,11 +1,11 @@
 # HaloTV 5.3 桌面 × HA 儿童锁联动（零改包 / 自带题库 + 答题）
 
 > 2026-12-26 在小米电视 `192.168.8.103`（`MiTV_ASTP0` / mulan）上实测通过。
-> 电视端桌面：`app.halotv.launcher` **HaloTV 5.3**（`versionCode=442`，主 Activity `app.orchard.tv.MainActivity`）。
-> 全程**零改包**：不改桌面 APK、不重签名，只用 5.3 自带的局域网管理 HTTP 接口。
+> 电视端桌面：`app.halotv.launcher` **HaloTV 5.3**（原版 `versionCode=442`，改包版 `kids-v5.3.9` 为 `versionCode=443`；主 Activity `app.orchard.tv.MainActivity`）。
+> 以下第 0–8 节全程**零改包**：不改桌面 APK、不重签名，只用 5.3 自带的局域网管理 HTTP 接口；第 9 节为改包落点（已由 `halo-tv-kids-ha` 落地）。
 > 配套可粘贴 YAML 见仓库根目录 [`halotv-53-example.yaml`](../halotv-53-example.yaml)。
 >
-> **2026-12-26 更新**：电视端现已切换为改包版 [`cbywyz/halo-tv-kids-ha`](https://github.com/cbywyz/halo-tv-kids-ha)（kids-v5.3.8）。它提供 `POST /api/kids/ha/quiz` 直接秒弹题（可带 `stage/subject/difficulty/questionCount/passCount`）、`POST /api/kids/ha/quiz/dismiss` 收题，第 9 节的改包落点已落地，不再需要 1 分钟阈值与 11 分钟延迟恢复的绕法；HA 接线见该仓库的 [HA-INTEGRATION.md](https://github.com/cbywyz/halo-tv-kids-ha/blob/main/HA-INTEGRATION.md)。本文以下保留原版 5.3 零改包方案的完整记录，供不换包时参考。
+> **2026-12-26 更新**：电视端现已切换为改包版 [`cbywyz/halo-tv-kids-ha`](https://github.com/cbywyz/halo-tv-kids-ha)（kids-v5.3.9）。它在原版 5.3 上保留全部接口并扩展答题桥：`POST /api/kids/ha/quiz` 直接秒弹题（可带 `stage/subject/difficulty/questionCount/passCount/autoRead`）、`POST /api/kids/ha/quiz/dismiss`（带 `leave=1` 一次收题并退出儿童模式）、`POST /api/kids/ha/quiz/auto-read` 切换自动朗读、`GET /api/state` 的 `kids.quizAutoRead`；答题页答错不跳题（顶部红字提示并留在本题重选）、错题重答不计分（只计首次答对）；朗读默认关闭、可在电视扫码页或 HA 面板切换自动朗读；答题过关或主动退出答题后由 HA 自动化 `halotv_quiz_unlock_source_lock` 自动解除 `input_boolean.tv_source_lock`（家长手动加时未到期不触发）。第 9 节的改包落点已落地，不再需要 1 分钟阈值与 11 分钟延迟恢复的绕法；HA 接线见该仓库的 [HA-INTEGRATION.md](https://github.com/cbywyz/halo-tv-kids-ha/blob/main/HA-INTEGRATION.md)。本文以下保留原版 5.3 零改包方案的完整记录，供不换包时参考。
 
 ---
 
@@ -69,7 +69,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/state` | 返回 `kids.active` / `kids.lock` / `kids.breakEvery` 等，给 HA `rest` 传感器用 |
+| GET | `/api/state` | 返回 `kids.active` / `kids.lock` / `kids.breakEvery` 等，给 HA `rest` 传感器用；改包版另有 `kids.quizAutoRead` |
 | GET | `/api/diagnostics` | `watching` / `due_in_ms` / `lock` / `route` / `quiz_due` / `guard_bound`，排查首选 |
 | POST | `/api/kids/config` | `kind=kids&enabled=1&block=1&breakRequiresQuiz=1&breakEvery=30&breakMinutes=5`（**不传 `allowed`**） |
 | POST | `/api/kids/start` | 主动进入儿童模式（无需 PIN） |
@@ -77,6 +77,9 @@
 | POST | `/api/kids/allow` | `minutes=N` 或 `minutes=`（到当天结束），需 PIN |
 | POST | `/api/kids/unlock` | 家长解锁答题锁 |
 | POST | `/api/kids/questions` | **5.3 改为 POST-only**（GET 404），表单 `action=list/bank/edit/remove/save/select`，需 PIN 与 `revision` 乐观锁 |
+| POST | `/api/kids/ha/quiz` | **改包版**秒弹题，可选 `stage/subject/difficulty/questionCount/passCount/autoRead`，需 PIN |
+| POST | `/api/kids/ha/quiz/dismiss` | **改包版**收题；`leave=1` 同时退出儿童模式（不给奖励、不扣次数），需 PIN |
+| POST | `/api/kids/ha/quiz/auto-read` | **改包版**切换自动朗读：`autoRead=1\|0`，需 PIN |
 
 `PhoneServer.kidsConfig()` 里 `allowed` 只要出现在表单里就会被 `f["allowed"]?.split('\n')` 覆盖当前白名单；不传才走 `Restricted.allowedFor(kind)` 保留电视端设置。所以 **HA 侧任何 `/api/kids/config` 命令都不要带 `allowed`**，白名单归电视端手机设置页维护。
 白名单示例（只留 HDMI1）：`input:com.droidlogic.tvinput/.services.Hdmi1InputService/HW5`（URL 编码 `input%3Acom.droidlogic.tvinput%2F.services.Hdmi1InputService%2FHW5`）。
@@ -246,6 +249,8 @@ cards:
 5.3 标准版**没有** `POST /api/kids/quiz`；`ConfigReceiver` 的 `kids_continuous_minutes` 等诊断捷径要求 `BuildConfig.DIAG`，标准版忽略。零改包下只能把 `breakEvery` 临时压到 1 分钟并等白名单内容连续观看，桌面/屏保不计时，因此无法做到字面秒弹。
 
 确定改包时按下面落点做（源码基准 `HaloTV-5.3-source.zip` / `app.halotv.launcher` `versionCode=442`）：
+
+> 以下为最初的设计落点记录；实际落地版为 [`cbywyz/halo-tv-kids-ha`](https://github.com/cbywyz/halo-tv-kids-ha)（kids-v5.3.9）：接口路径为 `/api/kids/ha/quiz`、`/api/kids/ha/quiz/dismiss`（`leave=1` 同时退出儿童模式）、`/api/kids/ha/quiz/auto-read`，并追加答错留题重答不计分、朗读默认手动可切自动、答题结束 / 主动退出自动解除频道锁；以文首更新与 [HA-INTEGRATION.md](https://github.com/cbywyz/halo-tv-kids-ha/blob/main/HA-INTEGRATION.md) 为准。
 
 1. `app/src/main/java/app/orchard/tv/wallpaper/PhoneServer.kt`：
    - 在 `serve()` 的 PIN 校验里把 `/api/kids/quiz` 加入 `profileCommand`（或按 `parentCommand` 要求 PIN，建议要求 `X-Aerial-Pin`）；
