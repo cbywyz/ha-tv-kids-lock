@@ -86,3 +86,15 @@ host 填 `192.168.8.103:5555`，device_class 选 `androidtv`。生成两个实�
 - [ ] 真重启后 `adb connect` 仍成功
 - [ ] HA 的 Android TV 集成指向 `media_player.android_tv_*`（不是 `remote.*`）
 - [ ] 电脑排障后已 `adb kill-server`，没占着单会话
+- [ ] 睡眠模式与遥控都只发 `KEYCODE_SLEEP`，没有 `media_player.turn_off` 关机动作
+
+---
+
+## 六、睡眠模式与遥控器：只熄屏待机，不关机
+
+这是「ADB 一直可用」在交互层的落地约束（2026-12-31 定稿）：
+
+- **真关机 = ADB 掉线**：`media_player.turn_off` / `input keyevent KEYCODE_POWER` 会让电视彻底断电待机，网络 ADB 监听断开，信号源锁、App 锁、熄屏守护与 HA 侧维护全部失效。
+- **熄屏待机 = ADB 在线**：`androidtv.adb_command` 下发 `input keyevent KEYCODE_SLEEP`（等价 `input keyevent 26`），屏幕灭、守护仍在、`adb connect <IP>:5555` 仍能连上，`dumpsys power` 显示 `mWakefulness=Asleep`。
+- **睡眠模式只手动开启**：已删除每晚 22:30 自动进入的 `tv_mode_night_auto`；睡眠期间电视被打开则 `tv_sleep_enforce` 立即再次 ADB 熄屏待机并推飞书，早晨 07:00 自动恢复常规。
+- **遥控面板不留关机键**：只保留「开机 + 息屏待机（+ 音量）」，示例见 [`../tv-remote-example.yaml`](../tv-remote-example.yaml)。

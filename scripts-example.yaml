@@ -66,10 +66,12 @@ tv_mode_homework:
   - action: timer.cancel
     target:
       entity_id: timer.xu_bei_dao_ji_shi
+# ⚠️ 睡眠模式仅手动开启：绝不设夜间定时自动进入；也绝不调用 media_player.turn_off 关机。
+# 电视关机 = ADB 掉线，后续熄屏/锁源/守护全失效；只用 ADB 下发 KEYCODE_SLEEP 熄屏待机。
 tv_mode_sleep:
   alias: '[电视] 情景：睡眠模式'
   icon: mdi:sleep
-  description: 关掉电视并进入睡眠模式（夜里再被打开会自动关掉）。
+  description: 进入睡眠模式并立即 ADB 熄屏待机（不关机、不断 ADB；期间开机也会自动熄屏待机）。
   mode: single
   sequence:
   - action: input_select.select_option
@@ -77,9 +79,12 @@ tv_mode_sleep:
       entity_id: input_select.dian_shi_mo_shi
     data:
       option: 睡眠模式
-  - action: media_player.turn_off
+  - action: androidtv.adb_command
+    continue_on_error: true
     target:
-      entity_id: media_player.living_room_tv
+      entity_id: media_player.living_room_tv_adb
+    data:
+      command: input keyevent KEYCODE_SLEEP
 tv_mode_free:
   alias: '[电视] 情景：今晚自由'
   icon: mdi:party-popper

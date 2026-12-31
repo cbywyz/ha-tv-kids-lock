@@ -1,0 +1,54 @@
+# 小米电视遥控按钮排（2026-12-31 实机同步）
+# 设计原则：遥控面板不提供「关机」键，只保留「开机」+「息屏待机」。
+# 原因：电视真关机 = 网络 ADB 掉线，信号源锁 / App 锁 / 熄屏守护 / 远程维护全部失效；
+#       KEYCODE_SLEEP 只熄屏待机（mWakefulness=Asleep），ADB 保持在线、随时可唤回。
+
+# ── 方案 A：标准 Lovelace 按钮排（零自定义卡片依赖）──────────────
+type: horizontal-stack
+cards:
+  - type: button
+    name: 开机
+    icon: mdi:power
+    tap_action:
+      action: call-service
+      service: button.press
+      target:
+        entity_id: button.xiaomi_cn_630276371_eaffh1_turn_on_a_6_1
+  - type: button
+    name: 息屏待机
+    icon: mdi:power-sleep
+    tap_action:
+      action: call-service
+      service: androidtv.adb_command
+      data:
+        entity_id: media_player.living_room_tv_adb
+        command: input keyevent KEYCODE_SLEEP
+
+# ── 方案 B：seagull-panel 的 blocks 写法（本机实际在用）───────────
+# {
+#   "title": "小米电视遥控",
+#   "icon": "mdi:remote",
+#   "blocks": [
+#     {
+#       "type": "buttons",
+#       "variant": "remote",
+#       "cols": 4,
+#       "size": "sm",
+#       "items": [
+#         {"icon": "mdi:power", "label": "开机", "tone": "green",
+#          "press": "button.xiaomi_cn_630276371_eaffh1_turn_on_a_6_1"},
+#         {"icon": "mdi:power-sleep", "label": "息屏待机", "tone": "purple",
+#          "service": "androidtv.adb_command",
+#          "data": {"entity_id": "media_player.android_tv_192_168_8_103",
+#                   "command": "input keyevent KEYCODE_SLEEP"}},
+#         {"icon": "mdi:volume-plus", "label": "音量+", "tone": "blue",
+#          "press": "button.xiaomi_cn_630276371_eaffh1_press_volume_up_a_7_12"},
+#         {"icon": "mdi:volume-minus", "label": "音量-", "tone": "blue",
+#          "press": "button.xiaomi_cn_630276371_eaffh1_press_volume_down_a_7_12"}
+#       ]
+#     }
+#   ]
+# }
+#
+# ❌ 已删除：原「关机」按钮（mdi:power / turn_off / KEYCODE_POWER）。
+# ✅ 睡眠模式脚本与自动化同样只用 KEYCODE_SLEEP / input keyevent 26，不调用 media_player.turn_off。

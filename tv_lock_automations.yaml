@@ -448,12 +448,13 @@
       data:
         value: 0
 
-# ── ②-1 睡眠模式：开机即关 ─────────────────────────────────────
+# ── ②-1 睡眠模式：开机即熄屏待机（不关机、不断 ADB） ────────────
 
-# ── 睡眠模式下开机自动关闭 ──
+# ⚠️ 睡眠模式只由家长手动开启，不要配置夜间定时自动进入；
+#    也绝不用 media_player.turn_off 关机——关机会断 ADB 调试通道。
 - id: tv_sleep_enforce
-  alias: "[电视] 睡眠模式下开机自动关闭"
-  description: 睡眠模式期间电视一旦被打开立即关掉并推飞书（防孩子夜里偷看）。开机判据走 ADB 实体。
+  alias: "[电视] 睡眠模式下开机自动熄屏待机"
+  description: 睡眠模式期间电视一旦被打开立即用 ADB 熄屏待机（不关机、不断 ADB）并推飞书。开机判据走 ADB 实体（云实体 state 会停更）。
   mode: single
   trigger:
     - platform: template
@@ -463,40 +464,34 @@
       entity_id: input_select.dian_shi_mo_shi
       state: "睡眠模式"
   action:
-    - service: media_player.turn_off
+    - service: androidtv.adb_command
+      continue_on_error: true
       target:
-        entity_id: media_player.living_room_tv
+        entity_id: media_player.living_room_tv_adb
+      data:
+        command: input keyevent 26
     - choose:
         - conditions:
-            - condition: state
-              entity_id: input_boolean.feishu_notify_master
-              state: "on"
+            - condition: and
+              conditions:
+                - condition: state
+                  entity_id: input_boolean.feishu_notify_master
+                  state: "on"
+                - condition: state
+                  entity_id: input_boolean.feishu_cat_tv
+                  state: "on"
           sequence:
             - service: cn_im_hub.send_message
               data:
                 channel: feishu/chat_id
                 target: <你的飞书群ID>
-                message: "🌙 睡眠模式期间电视被打开，已自动关闭（{{ now().strftime('%H:%M') }}）"
+                message: "🌙 睡眠模式期间电视被打开\n\n已自动熄屏待机（{{ now().strftime('%H:%M') }}）"
 
-# ── ②-2 每晚 22:30 自动进入睡眠模式 ────────────────────────────
+# ── ②-2 夜间定时进入睡眠模式：已永久禁用 ───────────────────────
 
-# ── 每晚 22:30 自动进入睡眠模式 ──
-- id: tv_mode_night_auto
-  alias: "[电视] 每晚 22:30 进入睡眠模式"
-  description: 每晚 22:30 切到睡眠模式（今晚自由模式不打扰）。
-  mode: single
-  trigger:
-    - platform: time
-      at: "22:30:00"
-  condition:
-    - condition: template
-      value_template: "{{ states('input_select.dian_shi_mo_shi') != '今晚自由' }}"
-  action:
-    - service: input_select.select_option
-      target:
-        entity_id: input_select.dian_shi_mo_shi
-      data:
-        option: "睡眠模式"
+# 原 tv_mode_night_auto（每晚 22:30 自动进入睡眠模式）已按需求移除：
+# 睡眠模式只允许家长手动开启，任何时间都不自动触发，避免半夜自动把电视锁进睡眠态。
+# 早晨 07:00 恢复常规（tv_mode_morning_auto）仍保留。
 
 # ── ②-3 早晨 07:00 自动恢复常规 ────────────────────────────────
 

@@ -332,6 +332,13 @@ entities:
 
 > 小技巧：`timer.*` 实体直接放上卡片，前端每秒刷新自带倒计时跳动，比模板卡省事。给家人用的「❓ 使用说明」弹窗（Bubble Card）写法见 `tv_lock_automations.yaml` 顶部注释。
 
+### 睡眠模式只熄屏待机，遥控器不留关机键（2026-12-31 起）
+
+- **睡眠模式仅手动开启**：移除了原 `tv_mode_night_auto`（每晚 22:30 自动进入），任何时间都不再自动把电视锁进睡眠态；早晨 07:00 恢复常规（`tv_mode_morning_auto`）保留。
+- **绝不关机，只熄屏待机**：`tv_mode_sleep` 与 `tv_sleep_enforce` 均通过 `androidtv.adb_command` 下发 `input keyevent KEYCODE_SLEEP`（或 `26`），电视进入 `mWakefulness=Asleep`，**不调用 `media_player.turn_off`**。真关机会断掉网络 ADB，信号源锁、App 锁、熄屏守护与远程维护全部失效。
+- **遥控面板删掉「关机」键**：只留「开机 + 息屏待机（+ 音量）」，配置示例见 [`tv-remote-example.yaml`](tv-remote-example.yaml)。
+
+
 ## 八、详细文档（避坑 & 电视本体折腾）
 
 - 🚀 [进阶玩法（每日配额 / 分时段 / 续杯 / 周报）](docs/advanced.md) —— 基础三道锁之上的精细管控，完整机制 + yaml 索引。
@@ -341,6 +348,8 @@ entities:
 - 🎯 [HaloTV 5.3 桌面 × HA 联动](docs/halotv-53-integration.md) —— 原版零改包接通自带儿童模式与题库：出题逻辑、HTTP 接口、题库格式、白名单防覆盖、一键出题与延迟恢复；**改包版 [`halo-tv-kids-ha`](https://github.com/cbywyz/halo-tv-kids-ha)** 让 HA 直接秒弹题并可指定题型 / 难度 / 题量 / 过关数（大班 250 题、错题重答不计分、朗读手动 / 自动切换、答题结束自动解除频道锁），见 [5.5 节路线 A](#55-联动电视端-halotv-53-桌面可选自带题库--答题)；原版示例 [`halotv-53-example.yaml`](halotv-53-example.yaml)。
 
 ## 九、更新日志
+
+- **2026-12-31（睡眠模式 & 遥控收口）** 睡眠模式改为**仅手动开启**，移除每晚 22:30 自动进入的 `tv_mode_night_auto`；`tv_mode_sleep` 与 `tv_sleep_enforce` 不再关机，统一走 ADB `KEYCODE_SLEEP` / `input keyevent 26` 熄屏待机，保住 ADB 调试不断线；遥控器删除「关机」键，只保留「开机 + 息屏待机」，新增 [`tv-remote-example.yaml`](tv-remote-example.yaml)。
 
 - **2026-12-26（kids-v5.3.9）** 5.5 节路线 A 同步改包版 kids-v5.3.9：答错不跳题（顶部红字提示并留在本题重选）、错题重答不计分（只计首次答对）；朗读默认关闭，点电视「朗读」才播报，电视扫码页与 HA 面板可切换自动朗读（`quiz_auto_read` / `POST /api/kids/ha/quiz/auto-read` / `input_boolean.halotv_quiz_auto_read` 双向同步）；HA「退出答题」改为 `dismiss` 带 `leave=1` 单步并立即刷新实体（实测约 0.4 秒）；新增自动化 `halotv_quiz_unlock_source_lock`，答题过关或主动退出答题后自动解除 `input_boolean.tv_source_lock`（家长加时未到期不触发）。
 - **2026-12-26（改包版接入）** 5.5 节补充改包版路线：`cbywyz/halo-tv-kids-ha`（kids-v5.3.8）支持 HA `POST /api/kids/ha/quiz` 随时秒弹题，并可指定学段 / 题型 / 难度 / 题量 / 过关数，`/dismiss` 收题；新增家长自定义题型（大班第一学期全套 = 家长 146 题 + 内置看图识物 25 + 数一数 79 = 250 题）、题量精简为 5–100 / 答完本题型 / 无限制、答题朗读；原版零改包方案保留为路线 B。
