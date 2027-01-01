@@ -1,12 +1,13 @@
-# HaloTV 5.4.8 增补示例：AI 接入 + 答题成长报告 + 自适应调参 + AI 智能出题（2027-01-01）
+# HaloTV 5.4.8 增补示例：AI 接入 + 答题成长报告 + 自适应调参 + AI 智能出题（2027-01-01；2027-01-02 加 AI 难度档位 L1–L5）
 #
 # 对应说明：
 #   docs/halotv-54-ai-quiz-growth.md —— AI 接入 / 答题成长报告 / 自适应调参
-#   docs/halotv-54-ai-quiz.md        —— AI 智能出题（5.4.8，题型 16 + 独立 AI 题库）
+#   docs/halotv-54-ai-quiz.md        —— AI 智能出题（5.4.8，题型 16 + 独立 AI 题库 + 自适应难度档位 3.1 节）
 # 依赖脚本（来自 github.com/cbywyz/halo-tv-kids-ha 的 HA-INTEGRATION.md）：
-#   /config/llm_agent/tv_ai_pair.py   —— AI 接入自动配对（auto / pair / status）
-#   /config/llm_agent/quiz_stats.py   —— 答题成长报告 + 下一轮调参（report / show / import-records / preview）
-#   /config/llm_agent/ai_quiz.py      —— AI 智能出题（show / gen / draft / clear）
+#   /config/llm_agent/tv_ai_pair.py     —— AI 接入自动配对（auto / pair / status）
+#   /config/llm_agent/quiz_stats.py     —— 答题成长报告 + 下一轮调参（report / show / import-records / preview / level-sync）
+#   /config/llm_agent/ai_quiz.py        —— AI 智能出题（show / gen / draft / level / clear）
+#   /config/llm_agent/ai_quiz_levels.py —— AI 难度档位 L1–L5 共享模块（上面两个脚本都 import 它；档位存同目录 ai_quiz_level.json）
 # 注意：
 #   1. python 路径按你的 HA 容器实际填写（官方镜像为 /usr/local/bin/python3）；
 #   2. 电视的 token / PIN 用你自己的（电视首页「手机扫码设置」里能看到地址），建议放 !secret；
@@ -82,6 +83,9 @@ command_line:
         - updated
         - error
         - headline
+        - level
+        - level_label
+        - level_name
       scan_interval: 5
 
 input_select:

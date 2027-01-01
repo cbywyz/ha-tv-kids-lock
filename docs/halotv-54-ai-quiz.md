@@ -1,6 +1,7 @@
 # HaloTV 5.4.8 · AI 智能出题（题型 16 + 独立 AI 题库 + 动态标题）
 
 > 2027-01-01 加。适配 APK：`HaloTV-5.4.8-kids-ha-standard-jp.apk`（versionName 5.4.8 / versionCode 455）。
+> 2027-01-02 增补：**AI 智能出题自适应难度 L1–L5**（连续答对升档、答错降档，只改 HA 侧出题提示，无需重装 APK），见第 3.1 节。
 > 目标：**原来的按原来的，AI 的按 AI 的**——原「HaloTV 儿童答题」面板（内置题 0–6 + 幼儿题 11–15 + 家长自建题 7–10）一点不变；新加一块独立的「HaloTV · AI 智能出题」面板，每次点按钮让飞书智能体同款模型**现场出全新一批题**，推到电视开考。
 
 ## 1. 两套怎么区分
@@ -12,12 +13,12 @@
 | 题型 ID | 0–6、7–10、11–15 | **16**（`QuizOptions.AI_QUIZ`，只由 HA 触发；电视自己的题型设置里不出现，避免误选） |
 | 选择器 | `input_select.halotv_quiz_subject / difficulty / question_count / pass_count`（原样保留） | `input_select.halotv_ai_topic`（综合/数学/语文/英语/常识/逻辑/科学）+ `input_select.halotv_ai_count`（5/10/15/20/30） |
 | 按钮 | 立即出题（`script.halotv_quiz_now`）/ 退出答题 | AI 出题（推到电视）（`script.halotv_ai_quiz_now`）/ 清空 AI 题库（`script.halotv_ai_quiz_clear`） |
-| 难度 | 内置题 跟随学段/基础/中等/挑战；幼儿/自建不分难度 | 不分难度（`difficulty=0`） |
+| 难度 | 内置题 跟随学段/基础/中等/挑战；幼儿/自建不分难度 | 电视端 `difficulty=0`（不分难度）；**HA 侧自适应档位 L1 启蒙 → L2 一年级 → L3 二年级 → L4 三年级 → L5 挑战**，写进出题提示词 |
 | 电视页标题（5.4.8） | 综合 → `趣味答题`；具体题型 → 题型名（如 `数学`、`数一数`、`识图`、`20 以内加减`） | `智能出题` |
-| 答题后 | 推飞书报告 + 计入 `quiz_stats`，连续 2 轮 ≥95% 自动换题型/升难度/加题量 | 同样推飞书报告 + 计入 `quiz_stats`；但**不自动改下一轮设置**（保持 `quizSubject=16` 和原题量，只记录成绩与熟练度） |
+| 答题后 | 推飞书报告 + 计入 `quiz_stats`，连续 2 轮 ≥95% 自动换题型/升难度/加题量 | 同样推飞书报告 + 计入 `quiz_stats`，并**结算 AI 难度档位**（全对或连续 2 轮 ≥95% 升一档，<80% 降一档，其余保持；电视设置不动，保持 `quizSubject=16` 和原题量，下次出题按新档位） |
 | 家长自建题库 | 自己用，不受 AI 影响 | 不动 `halo_parent_questions_v1`，AI 题也不会混进内置/自建池 |
 
-> 注意：`quiz_stats.py` 已把 `(16, "AI 智能出题")` 加入 `SUBJECTS`；`decide()` 遇到 `cur_sub == 16` 直接原样返回（`changes: {}`、`reasons: ["AI 智能出题每轮现场出新题，不自动调整下一轮设置"]`），避免自适应把电视从 AI 模式切回内置题型或改乱难度/题量。
+> 注意：`quiz_stats.py` 已把 `(16, "AI 智能出题")` 加入 `SUBJECTS`；`decide()` 遇到 `cur_sub == 16` **不换题型、不写电视设置**（`changes: {}`），只按本轮成绩结算 `ai_quiz_level.json` 档位；避免自适应把电视从 AI 模式切回内置题型或改乱电视难度/题量。
 
 ## 2. 电视端（HaloTV 5.4.8）
 
@@ -73,36 +74,68 @@ curl -s $BASE/api/state   # kids.aiQuiz = {count, updated}; kids.quizSubjects �
 
 | 子命令 | 作用 |
 |---|---|
-| `show`（默认） | 输出一行 JSON 状态：`headline / ok / running / count / topic / pass_count / model / seconds / updated / error`；若状态卡在 `running` 且锁文件超过 `AI_QUIZ_LOCK_SECONDS`（默认 180s）自动标成「AI 出题中断（可重新出一轮）」 |
-| `gen <count> <topic_b64> [pass_count]` | 互斥锁（`ai_quiz_state.lock`，防连点）→ 从 `tv_ai_pair.llm_creds()` 取网关地址 / Key / 模型 → 调 `/chat/completions` 出题（最多 3 次补题；题量 ≤5 要求全出，>5 至少出 60% 且 ≥5）→ 校验 + 选项重排 → `POST /api/kids/ha/ai-bank` 上传 → `POST /api/kids/ha/quiz` `subject=16&questionCount=N&passCount=round(0.8N)&difficulty=0&autoRead=<沿用电视当前 quizAutoRead>` → 写状态并打印 |
-| `draft <count> <topic_b64>` | 只生成并打印题目 JSON，不碰电视（调试用） |
-| `clear` | `POST /api/kids/ha/ai-bank clear=1` 清空电视 AI 题库并把状态改成「AI 题库已清空（下次出题会重新生成）」 |
+| `show`（默认） | 输出一行 JSON 状态：`headline / ok / running / count / topic / pass_count / model / seconds / updated / error / level / level_label / level_name`（档位每次从 `ai_quiz_level.json` 现读，清空题库也不会丢档位）；若状态卡在 `running` 且锁文件超过 `AI_QUIZ_LOCK_SECONDS`（默认 180s）自动标成「AI 出题中断（可重新出一轮）」 |
+| `gen <count> <topic_b64> [pass_count] [level]` | 互斥锁（`ai_quiz_state.lock`，防连点）→ 从 `tv_ai_pair.llm_creds()` 取网关地址 / Key / 模型 → **按当前自适应档位（或第 5 个参数强制指定 1–5）**调 `/chat/completions` 出题（最多 3 次补题；题量 ≤5 要求全出，>5 至少出 60% 且 ≥5）→ 校验 + 选项重排 → `POST /api/kids/ha/ai-bank` 上传 → `POST /api/kids/ha/quiz` `subject=16&questionCount=N&passCount=round(0.8N)&difficulty=0&autoRead=<沿用电视当前 quizAutoRead>` → 写状态（headline 带 `Lx 档名`）并打印 |
+| `draft <count> <topic_b64> [pass] [level]` | 只生成并打印题目 JSON（带 `level / level_label`），不碰电视（调试用；第 5 个参数可指定档位） |
+| `level [set N]` | 查看当前 AI 难度档位（含更新时间与原因）；`level set N` 手动设定 1–5（家长/运维兜底，自动结算后会覆盖） |
+| `clear` | `POST /api/kids/ha/ai-bank clear=1` 清空电视 AI 题库并把状态改成「AI 题库已清空（下次出题会重新生成）」；**不清档位** |
 
-- 主题：`综合 / 数学 / 语文 / 英语 / 常识 / 逻辑 / 科学`（`TOPIC_HINT` 里各带学段提示；也支持任意 ≤80 字自定义主题，base64 传参）。
-- 出题提示约束：4 选项单正确、题干 ≤40 汉字（56 字符）、选项 ≤12 汉字（18 字符）、单行无 emoji/引号/LaTeX、不要「以上都对/都不对」、去重、答案位置均匀、答案唯一无争议；返回 `[{"prompt","options":[...],"answer":0}]`。
-- 环境变量：`AI_QUIZ_STATE_DIR`（状态/锁目录，默认脚本目录）、`TV_AI_BASE`（默认 `http://192.168.8.103:8790/d45w74hz`）、`TV_AI_PIN`（默认 0000）、`AI_QUIZ_STORAGE`（非容器路径跑时传 `core.config_entries` 路径）、`AI_QUIZ_TIMEOUT`（默认 120s）。
+- 共享模块 `ai_quiz_levels.py`（同目录）：档位表 `AI_LEVELS`（L1–L5 的名称 / 学段 / 老师角色 / 7 个主题的出题范围）、规则 `evaluate()` / `replay()`、档位文件读写；`ai_quiz.py` 与 `quiz_stats.py` 都 import 它。档位存 `ai_quiz_level.json`（可用 `AI_QUIZ_LEVEL_FILE` 覆盖路径，或跟随 `AI_QUIZ_STATE_DIR` / `QUIZ_STATS_DIR`）。
+- 主题：`综合 / 数学 / 语文 / 英语 / 常识 / 逻辑 / 科学`（`AI_LEVELS[level].topics` 里**每个档位各带一份学段提示**，例如数学：L1 10 以内加减 → L2 20 以内加减 → L3 表内乘除 / 两步应用 → L4 万以内 / 分数初步 / 周长面积 → L5 四则混合 / 鸡兔同笼 / 周期与几何；也支持任意 ≤80 字自定义主题，按当前档位难度出题）。
+- 出题提示约束：先写「难度档位：Lx 档名（学段），请严格按这个档位出题，不要超出也不要低于」+ 档位对应的老师角色；其余硬约束不变（4 选项单正确、题干 ≤40 汉字（56 字符）、选项 ≤12 汉字（18 字符）、单行无 emoji/引号/LaTeX、不要「以上都对/都不对」、去重、答案位置均匀、答案唯一无争议）；返回 `[{"prompt","options":[...],"answer":0}]`。
+- 环境变量：`AI_QUIZ_STATE_DIR`（状态/锁目录，默认脚本目录）、`TV_AI_BASE`（默认 `http://192.168.8.103:8790/d45w74hz`）、`TV_AI_PIN`（默认 0000）、`AI_QUIZ_STORAGE`（非容器路径跑时传 `core.config_entries` 路径）、`AI_QUIZ_TIMEOUT`（默认 120s）、`AI_QUIZ_LEVEL_FILE`（档位文件，默认同目录 `ai_quiz_level.json`）。
 - 依赖 `tv_ai_pair.llm_creds()`：用的就是「HaloTV · AI 接入」里配好的飞书智能体网关（`http://192.168.8.11:3065/v1`，电视经旁路由转发；公网 `https://wb.2582580.xyz/v1` 由 `TV_AI_TV_BASE` 切换），**不用单独配 Key**。
+
+### 3.1 自适应难度档位（2027-01-02 加）
+
+> 电视端题型 16 不分难度（`difficultiesFor(16)` 只有 0），所以难度在 HA 侧做成**档位**，写进给模型的提示词；**不用改 APK、不用重装电视**。
+
+| 档位 | 名称 | 学段 | 出题口径（摘要） |
+|---|---|---|---|
+| L1 | 启蒙 | 幼儿园大班 | 10 以内加减、认数比大小、常见字 / 拼音、最常见单词、生活常识、简单找规律 |
+| L2 | 一年级 | 小学一年级 | 20 以内加减（含进退位）、100 以内整十加减、拼音拼读 / 字词、一年级单词、安全常识、数列图形规律 |
+| L3 | 二年级 | 小学二年级 | 100 以内连加连减、表内乘除、有余数除法、两步简单应用、钟表人民币、多音字 / 成语 / 古诗名句、简单推理 |
+| L4 | 三年级 | 小学三年级 | 万以内加减、多位数乘除一位数、分数小数初步、周长面积、两步以上应用、修辞 / 阅读理解、真假话 |
+| L5 | 挑战 | 小学中高年级 | 四则混合、和差倍 / 鸡兔同笼、周期 / 植树、几何与单位换算、修辞病句 / 文学常识、逻辑推理、理化常识 |
+
+**升降规则**（每轮「AI 智能出题」答完，`quiz_stats.py report` 结算一次；与原来自适应同一套阈值 `HIGH=0.95 / LOW=0.80`）：
+
+| 本轮成绩 | 结果 |
+|---|---|
+| 本轮全对（如 5/5、10/10） | **升一档**（L5 封顶，提示「已是最高档」） |
+| 正确率 ≥95% 且连续 2 轮（如 19/20、19/20） | **升一档**（L5 封顶） |
+| 正确率 <80% | **降一档**（L1 保底，提示「继续打基础」） |
+| 80%–94%，或仅单轮 ≥95% 未满 | 保持当前档位（提示「保持 Lx 巩固」） |
+| 空轮（total ≤ 0） | 不动 |
+
+- 该轮只调整档位，**不换题型、不改电视难度/题量/过关数**（`changes: {}`，电视 `quizSubject` 保持 16）。例如 5 题一轮：5✅ 升档、4✅（80%）保持、≤3 降档。
+- 首次上线没有 `ai_quiz_level.json` 时，`quiz_stats.py` 会用更早的 AI 记录回放补算；也可手动 `python3 quiz_stats.py level-sync` 从 `quiz_stats.jsonl` 全部 AI 轮回放并落盘。
+- 档位落盘在 `/config/llm_agent/ai_quiz_level.json`：`{"level":2,"updated":"...","reason":"AI 连续答对（本轮 5/5 全对）→ 难度升一档：L1 启蒙 → L2 一年级","source":"quiz_stats"}`。
+- 展示位置：① `sensor.halotv_ai_quiz` 新增属性 `level / level_label / level_name`；② 粉色面板「HaloTV · AI 智能出题」第二行「**当前难度**：L2 一年级（连续答对升档 · 正确率 <80% 降档 · 下次「AI 出题」按此档出题）」+ 折叠说明加「难度自适应」；③ `ai_quiz.py gen` headline 带档位，如「AI 题库 5 题 · 综合 · L2 一年级 · 4/5 过关 · 01-01 17:10」；④ 飞书答题成长段：`🧭 AI 难度档位：L2 一年级（本轮升档）` + `🎯 下一轮：AI 智能出题 · L2 一年级 · 5 题` + `调整：AI 连续答对（本轮 5/5 全对）→ 难度升一档：L1 启蒙 → L2 一年级`；`quiz_growth.json` 增 `ai_level / ai_level_label / ai_level_action`。
+- 自动化 `halotv_kids_quiz_report` 小改一处（2027-01-02）：同步题型那个 `choose` 的条件加上 `in input_select.halotv_quiz_subject.options` 成员校验（原来只判非空/不等），否则 AI 轮 `next_subject_label=AI 智能出题` 不在下拉选项里会让 `input_select.select_option` 报错、中断后面的同步块。
+- 手动兜底：`python3 ai_quiz.py level` 查看；`python3 ai_quiz.py level set 2` 强制设为 L2；`python3 quiz_stats.py level-sync` 按历史重算。
 
 ### `configuration.yaml` / `scripts.yaml` / 面板
 
 完整可粘贴片段见 `halotv-54-example.yaml`，要点：
 
-- `command_line` 加 `sensor.halotv_ai_quiz`（`/usr/local/bin/python3 /config/llm_agent/ai_quiz.py show`，`scan_interval: 5`，`json_attributes` 列全 10 个字段）。
+- `command_line` 加 `sensor.halotv_ai_quiz`（`/usr/local/bin/python3 /config/llm_agent/ai_quiz.py show`，`scan_interval: 5`，`json_attributes` 列全 13 个字段，含 `level / level_label / level_name`）。
 - `input_select` 加 `halotv_ai_topic`、`halotv_ai_count`（与原来 `halotv_quiz_*` 分开）。
 - `shell_command` 加 `halotv_ai_quiz_gen`（`timeout 170 ... ai_quiz.py gen "{{ count | default(5) }}" "{{ topic | default('') | base64_encode }}"`）和 `halotv_ai_quiz_clear`。
 - `scripts.yaml` 加 `halotv_ai_quiz_now`（把面板选的主题/数量传给 shell_command，完成后刷新 `sensor.halotv_ai_quiz` / 儿童状态实体）和 `halotv_ai_quiz_clear`。
 - `customize` 加 `sensor.halotv_ai_quiz: friendly_name: "儿童电视桌面·AI 智能出题"`。
-- Lovelace「小米电视」视图（`url_path: tv-remote`）新增面板 **`HaloTV · AI 智能出题`**（`tone: pink`，`span: 2`，插在「HaloTV 儿童答题」后面）：状态文字（JS 模板 `attr(...) || ...`，不能用 Jinja 的 `state_attr`）、主题/数量两行选择器、按钮「AI 出题（推到电视）」「清空 AI 题库」、状态行、折叠说明。
-- `quiz_stats.py`（5.4.8 配套）：`SUBJECTS` 增加 `(16, "AI 智能出题")`，`decide()` 遇到 16 不自动调参（见上）。
+- Lovelace「小米电视」视图（`url_path: tv-remote`）面板 **`HaloTV · AI 智能出题`**（`tone: pink`，`span: 2`，插在「HaloTV 儿童答题」后面）：状态文字（JS 模板 `attr(...) || ...`，不能用 Jinja 的 `state_attr`）、**「当前难度」行**（`attr('sensor.halotv_ai_quiz','level_label') || 'L1 启蒙'`）、主题/数量两行选择器、按钮「AI 出题（推到电视）」「清空 AI 题库」、状态行、折叠说明（2027-01-02 加「难度自适应」条目）。
+- `quiz_stats.py`（2027-01-02 起）：`SUBJECTS` 含 `(16, "AI 智能出题")`；`decide()` 对 16 走 AI 分支——结算档位（`ai_level_before/after/label/action/reason`），`next_difficulty_label` 填 `Lx 档名`，`changes: {}`，`reasons` 写升降档原因；`do_report` 把新档位写进 `ai_quiz_level.json`（`preview` 不写）。
 
 ## 4. 怎么用
 
 1. 打开 HA → 总览（tv-remote）→ 小米电视 → **「HaloTV · AI 智能出题」**（粉色那块，在「HaloTV 儿童答题」下面）。
 2. 选主题（如 数学 / 综合）和数量（5–30 题）→ 点 **「AI 出题（推到电视）」**。
-3. 等待约 10–30 秒（面板第一行显示「正在出题…（数学 · 5 题）」，`sensor.halotv_ai_quiz` 每 5 秒轮询）。成功后电视自动解锁并弹出 AI 题，标题显示 **智能出题**。
-4. 答完/退出后照常推飞书答题报告、计入答题成长；AI 轮次不会自动改下一轮题型/难度/题量。
-5. 再点一次会**重新生成一批并覆盖**上一批 AI 题；「清空 AI 题库」只清 AI 题。想用原来的题库，直接用「HaloTV 儿童答题」面板（立即出题），两边互不影响。
+3. 等待约 10–30 秒（面板第一行显示「正在出题…（数学 · 5 题 · L2 一年级）」，`sensor.halotv_ai_quiz` 每 5 秒轮询）。成功后电视自动解锁并弹出 AI 题，标题显示 **智能出题**，按面板上的**当前难度档位**出题。
+4. 答完/退出后照常推飞书答题报告、计入答题成长；报告里多一行 `🧭 AI 难度档位：Lx …（本轮升档/降档/保持）`——全对升一档、<80% 降一档，其余保持；下次点「AI 出题」就按新档位出题（题型/题量/过关数不变）。
+5. 再点一次会**重新生成一批并覆盖**上一批 AI 题；「清空 AI 题库」只清 AI 题（不清档位）。想用原来的题库，直接用「HaloTV 儿童答题」面板（立即出题），两边互不影响。
 6. 电视页标题变化：出「数一数」显示 **数一数**、「识图」显示 **识图**、数学显示 **数学**……综合仍显示 **趣味答题**；AI 显示 **智能出题**。
+7. 想手动调档：`python3 /config/llm_agent/ai_quiz.py level set 2`（1–5）；看当前档：`python3 /config/llm_agent/ai_quiz.py level`。
 
 ## 5. 验收记录（2027-01-01，真机小米电视）
 
@@ -114,9 +147,19 @@ curl -s $BASE/api/state   # kids.aiQuiz = {count, updated}; kids.quizSubjects �
 - **5.4.8 动态标题实测**（小米电视，装机后依次触发 + `screencap` 核对）：`subject=14` → 标题「数一数」；`subject=11` →「识图」；`subject=0` →「趣味答题」；`subject=16`（上传受控 3 题 AI 题库 `1+1 / 2+2 / 3+3`）→「智能出题」，题面取自 AI 题库且选项乱序（`2 + 2 等于几？` 选项按 5/3/4 排列）；`subject=7` →「大班第一学期（全套）」（AutoSize 自动缩排，未溢出）。截图留在本机 `tmp/halotv_ai/shot_548_{counting,pictures,all,ai,bigclass}.png`。
 - 测试后恢复电视 kids 配置（`quizSubject=14 / quizQuestionCount=50 / quizPassCount=30 / quizDifficulty=0 / quizAutoRead=True`）并清空 AI 题库（`kids.aiQuiz={count:0,updated:0}`）；与测试前快照逐键 diff 仅剩 `halo.version 5.4.7→5.4.8` 及内存余量、天气温度、桌面 stamp 等波动项，`kids` 全键一致。
 
+### 5.1 自适应难度验收（2027-01-02，纯 HA 侧，未碰电视）
+
+- **规则离线单测**（临时目录，`AI_QUIZ_LEVEL_FILE` / `QUIZ_STATS_DIR` / `AI_QUIZ_STATE_DIR` 隔离，假 TV 地址 `127.0.0.1:1`）：`[5/5]`→L2；连续满分→L3/L4/L5 封顶（L5 再满分保持「已是最高档」）；L3 轮 2/5→L2；L1 轮 2/5→保底 L1；4/5（80%）=保持；9/10（90%）=保持；单轮 19/20（95%，前面非连续）不加，连续两轮 ≥95% 升一档；空轮 0/0 不动；非 AI 轮（数一数）逻辑完全不变。`report` 输出 `ai_level: L2 一年级, ai_action: up`，`quiz_growth.json` 增 `ai_level/ai_level_label/ai_level_action`，`growth_text` 出现「🧭 AI 难度档位：L2 一年级（本轮升档）」与「调整：AI 连续答对（本轮 5/5 全对）→ 难度升一档：L1 启蒙 → L2 一年级」，headline 变「下一轮 AI 智能出题·L2 一年级·5题」。
+- **历史补算**：`quiz_stats.jsonl` 里 2027-01-01 15:49 那轮真实 AI 成绩 5/5 被回放 → `python3 quiz_stats.py level-sync` 落盘 `ai_quiz_level.json = {"level":2,"reason":"replay 1 AI rounds","source":"level-sync"}`，即**下次 AI 出题直接用 L2 一年级**。
+- **真实网关 draft（不碰电视）**：`draft 4 综合 0 2` → L2 题目「比7多5的数是？」「大的反义词是？」「apple的意思是？」「太阳从哪边升起？」；`draft 4 综合 0 5` → L5 题目「鸡兔共20只，脚共56只，兔有几只」「不求甚解常用来形容什么」「Tom did not ___ football yesterday」「冰饮料外壁的水珠主要来自哪里」，全部过校验；`build_prompt` 五档首行/主题提示各不相同（L1 10 以内 → L5 四则混合 / 鸡兔同笼）。
+- **部署回读**：NAS `llm_agent/` 新增 `ai_quiz_levels.py`（13,455 字节）、更新 `ai_quiz.py`（19,624）、`quiz_stats.py`（26,841），`py_compile` 通过；`configuration.yaml` 的 `sensor.halotv_ai_quiz.json_attributes` 加 `level / level_label / level_name`；`automations.yaml` 的 `halotv_kids_quiz_report` 同步题型 `choose` 条件加 `in options` 成员校验；`check_config` → `valid`，`reload_all` 后 `sensor.halotv_ai_quiz` 属性含 `level: 2, level_label: "L2 一年级", level_name: "一年级"`（状态仍「还没出过 AI 题」）；Lovelace 面板文本回读含「**当前难度**：…」与折叠说明「**难度自适应**」；电视配置/题库本轮**未改动**（只跑了 `draft`）。
+
 ## 6. 备份与回滚
 
 - NAS 配置备份：`configuration.yaml.bak-aiq-<ts>`、`scripts.yaml.bak-aiq-<ts>`、`llm_agent/quiz_stats.py.bak-aiq-<ts>`、`llm_agent/ai_quiz.py.bak-aiq-<ts>`、`.storage/lovelace.tv-remote.bak-aiq-<ts>`。
+- 自适应难度（2027-01-02）备份：`configuration.yaml.bak-aiadapt-20270101-170112`、`automations.yaml.bak-aiadapt-20270101-170112`、`llm_agent/ai_quiz.py.bak-aiadapt-20270101-1700`、`llm_agent/quiz_stats.py.bak-aiadapt-20270101-1700`；Lovelace 改前快照 `tmp/halotv_ai/cfg547/lovelace_pre_aiadapt.json`（改后 `lovelace_after_aiadapt.json`）。
+  - 回滚脚本改动：把两个 `.bak-aiadapt-20270101-1700` 覆盖回 `ai_quiz.py` / `quiz_stats.py`，删掉 `ai_quiz_levels.py` 与 `ai_quiz_level.json`（旧版脚本不读它们），`check_config` + `reload_all`。
+  - 回滚档位：`python3 ai_quiz.py level set 1` 或删 `ai_quiz_level.json`（下次 report 不存在会自动重算，彻底回旧行为需同时回滚脚本）。
 - 回滚 APK：`adb install -r HaloTV-5.4.6-installed-before-547.apk`（电视现装 5.4.6 的原样备份，MD5 与 release 5.4.6 一致）；5.4.7/5.4.8 只是新增 16 号题型和 AI prefs，回滚不会动 `halo_parent_questions_v1`。
 - HA 回滚：把上述 `.bak-aiq-<ts>` 覆盖回去并 `homeassistant.reload_all`，Lovelace 面板可从 `.bak-aiq-<ts>` 恢复。
 - 改 HA 配置前可先 `POST /api/config/core/check_config` 校验；Lovelace 不要手改 `.storage`，用 WebSocket `lovelace/config/save`。
