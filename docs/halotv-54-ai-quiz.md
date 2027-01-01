@@ -155,6 +155,13 @@ curl -s $BASE/api/state   # kids.aiQuiz = {count, updated}; kids.quizSubjects �
 - 真网关 `draft 3 ... 2 2`（20以内加减法 L2）出 `12-7=？/6+5=？/9+8=？` 全过校验。
 - REST：`level_set {"level":2}` → L2 pinned；`level_down` → L1；`select_option L4 三年级` + `level_apply` → L4；`auto` → 自动；`set "L3 二年级"` → L3；带 `entity_id` 调 `{"level":1}` 也 200；`check_config valid` + 两次重启（541 states）；用户在手机面板 21:27 实际改数量/主题并点 AI 出题成功，21:28:18 完成 10 题找规律。
 
+### 3.3 识图 / 识水果 / 识物 / 数一数 正确答案机械校验（2027-01-01 深夜，用户 140）
+
+- 家长反馈 22:08 那轮 L1「识图」里选了「帽子」被判错；真网关复测 3 轮 `draft 10 识图 L1` 复现：`图中是什么东西？ 🥕` 选项 `[胡萝卜, 黄瓜, 土豆, 玉米]`，模型给的 `answer=2` 指向「土豆」。原因是 `normalize()` 以前直接信任模型给的 `answer` 下标。
+- 修：`ai_quiz_levels.expected_choice(topic, prompt)` 按白名单算正确选项——识图/识物用 `_PIC_PAIRS`、识水果用 `_FRUIT_PAIRS` 按题干末尾 emoji 查中文名（去掉 U+FE0F 再比，`✏`/`✏️` 都认）；数一数按重复 emoji 个数算 `N 个`。`ai_quiz.normalize(rows, seen, topic)` 对 `VERIFIABLE_TOPICS`（识图/识水果/识物/数一数）不再看模型 `answer`：正确项在选项里就强制改下标，算不出 / 缺失就丢弃整题让 `generate()` 补题。其它主题原逻辑不变。
+- 每轮校验后的题目落盘 `ai_quiz_last_questions.json`，方便以后核对家长反馈。
+- 验收：离线 `test_140_offline.py` 全过（🧢→帽子、🥕→胡萝卜、🍉→西瓜、数一数 4 个、✏/✏️、未知 emoji / 选项缺失丢弃、数学题原规则不变）；真网关 `draft 10 识图 L1` 10/10 全对。脚本由 `command_line` 轮询直接调用，覆盖文件即生效，无需重启 HA。
+
 ### `configuration.yaml` / `scripts.yaml` / 面板
 
 完整可粘贴片段见 `halotv-54-example.yaml`，要点：
@@ -204,4 +211,5 @@ curl -s $BASE/api/state   # kids.aiQuiz = {count, updated}; kids.quizSubjects �
 - 回滚 APK：`adb install -r HaloTV-5.4.6-installed-before-547.apk`（电视现装 5.4.6 的原样备份，MD5 与 release 5.4.6 一致）；5.4.7/5.4.8 只是新增 16 号题型和 AI prefs，回滚不会动 `halo_parent_questions_v1`。
 - HA 回滚：把上述 `.bak-aiq-<ts>` 覆盖回去并 `homeassistant.reload_all`，Lovelace 面板可从 `.bak-aiq-<ts>` 恢复。
 - 改 HA 配置前可先 `POST /api/config/core/check_config` 校验；Lovelace 不要手改 `.storage`，用 WebSocket `lovelace/config/save`。
+- 140 答案校验（2027-01-01 深夜）备份：`llm_agent/ai_quiz.py.bak-aiq140-20270101-2215`、`llm_agent/ai_quiz_levels.py.bak-aiq140-20270101-2215`；回滚直接覆盖回去（旧版忽略 `expected_choice` 校验，其它行为不变）。
 - 139 手动锁定 + 自定义题目（2027-01-01 深夜）备份：`llm_agent/{ai_quiz.py,ai_quiz_levels.py,quiz_stats.py,ai_quiz_level.json}.bak-aiq139-20270101-211730`、`configuration.yaml.bak-aiq139-20270101-211730`、`scripts.yaml.bak-aiq139-20270101-211730`、`automations.yaml.bak-aiq139-20270101-212546`、`.storage/lovelace.tv-remote.bak-aiq139-20270101-211754`、`.storage/core.config_entries.bak-llmpromptv4-20270101-211820` / `-212326`、`llm_agent/llm_agent_prompt.bak-v3-20270101-211820.txt` / `bak-v4-20270101-212326.txt`。回滚：覆盖回上述备份（旧版脚本忽略 `pinned` 字段）→ `check_config` + 重启；恢复自动档位 `ai_quiz.py level auto`。
