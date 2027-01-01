@@ -4,7 +4,7 @@
 >
 > 所有自动化完整 YAML 都在仓库根目录的 `tv_lock_automations.yaml` 的「进阶篇」段落；本文讲**机制与坑**，具体代码以 yaml 为准（通知示例用飞书，换成你自己的推送服务即可）。
 >
-> **2027-01-02 更新（本机部署）**：下文的「media_player 在线每分钟 +1」是旧口径（熄屏挂机也会涨，已实测虚高）。本机已切到 **HaloTV 桌面前台 + 屏幕亮着** 双门槛的真实时长账本 `llm_agent/tv_time.py`，`input_number.jin_ri_yi_guan_kan` 改由账本同步、配额改读 `sensor.tv_online_today`、零点重置改 00:01:30 并按 `yesterday_minutes` 日结；本文示例 YAML 保留作通用教程基线，新机制见 [tv-time-ledger.md](tv-time-ledger.md)。
+> **2027-01-02 更新（本机部署）**：下文的「media_player 在线每分钟 +1」是旧口径（熄屏挂机也会涨，已实测虚高）。本机已切到 **HaloTV 桌面前台 + 屏幕亮着** 双门槛的真实时长账本 `llm_agent/tv_time.py`（HaloTV 5.4.10 起改由电视端直推 `start / 30s heartbeat / stop`，HA 推送优先、probe 让位不双计），`input_number.jin_ri_yi_guan_kan` 改由账本同步、配额改读 `sensor.tv_online_today`、零点重置改 00:01:30 并按 `yesterday_minutes` 日结；本文示例 YAML 保留作通用教程基线，新机制见 [tv-time-ledger.md](tv-time-ledger.md)。
 
 ---
 
