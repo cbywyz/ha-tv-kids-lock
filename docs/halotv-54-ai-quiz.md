@@ -1,7 +1,8 @@
-# HaloTV 5.4.8 · AI 智能出题（题型 16 + 独立 AI 题库 + 动态标题）
+# HaloTV 5.4.8 / 5.4.9 · AI 智能出题（题型 16 + 独立 AI 题库 + 动态标题）
 
 > 2027-01-01 加。适配 APK：`HaloTV-5.4.8-kids-ha-standard-jp.apk`（versionName 5.4.8 / versionCode 455）。
 > 2027-01-02 增补：**AI 智能出题自适应难度 L1–L5**（连续答对升档、答错降档，只改 HA 侧出题提示，无需重装 APK），见第 3.1 节。
+> 2027-01-01 深夜 5.4.9（`versionCode 456`）：保留答题页「家长」按钮但堵死电视端退出 / 加时、控制中心去退出入口、设置新增「修改密码」、新接口 `POST /api/kids/pin`，本机 PIN 已轮换并同步 HA，见第 7 节。
 > 目标：**原来的按原来的，AI 的按 AI 的**——原「HaloTV 儿童答题」面板（内置题 0–6 + 幼儿题 11–15 + 家长自建题 7–10）一点不变；新加一块独立的「HaloTV · AI 智能出题」面板，每次点按钮让飞书智能体同款模型**现场出全新一批题**，推到电视开考。
 
 ## 1. 两套怎么区分
@@ -212,4 +213,26 @@ curl -s $BASE/api/state   # kids.aiQuiz = {count, updated}; kids.quizSubjects �
 - HA 回滚：把上述 `.bak-aiq-<ts>` 覆盖回去并 `homeassistant.reload_all`，Lovelace 面板可从 `.bak-aiq-<ts>` 恢复。
 - 改 HA 配置前可先 `POST /api/config/core/check_config` 校验；Lovelace 不要手改 `.storage`，用 WebSocket `lovelace/config/save`。
 - 140 答案校验（2027-01-01 深夜）备份：`llm_agent/ai_quiz.py.bak-aiq140-20270101-2215`、`llm_agent/ai_quiz_levels.py.bak-aiq140-20270101-2215`；回滚直接覆盖回去（旧版忽略 `expected_choice` 校验，其它行为不变）。
+- 5.4.9 退出收口 + PIN 轮换（2027-01-01 深夜）备份：NAS `configuration.yaml.bak-pin549-20270101-225314`、`llm_agent/ai_quiz.py.bak-pin549-20270101-225314`、`llm_agent/quiz_stats.py.bak-pin549-20270101-225314`（回滚旧 PIN：三处一起覆盖回并重启 HA）；APK 回滚 `adb install -r` 5.4.8 版即可（PIN 存在电视 `AerialSettings` 里，回滚 APK 不会恢复旧 PIN，需用设置「修改密码」或 `/api/kids/pin` 改）。
 - 139 手动锁定 + 自定义题目（2027-01-01 深夜）备份：`llm_agent/{ai_quiz.py,ai_quiz_levels.py,quiz_stats.py,ai_quiz_level.json}.bak-aiq139-20270101-211730`、`configuration.yaml.bak-aiq139-20270101-211730`、`scripts.yaml.bak-aiq139-20270101-211730`、`automations.yaml.bak-aiq139-20270101-212546`、`.storage/lovelace.tv-remote.bak-aiq139-20270101-211754`、`.storage/core.config_entries.bak-llmpromptv4-20270101-211820` / `-212326`、`llm_agent/llm_agent_prompt.bak-v3-20270101-211820.txt` / `bak-v4-20270101-212326.txt`。回滚：覆盖回上述备份（旧版脚本忽略 `pinned` 字段）→ `check_config` + 重启；恢复自动档位 `ai_quiz.py level auto`。
+
+## 7. 5.4.9（456）儿童模式退出收口 + 修改家长密码（2027-01-01 深夜，用户 141）
+
+**背景**：孩子知道答题页右上角「家长」按钮的 PIN，会自己输密码退出儿童模式；用户选择「保留按钮 + 堵死退出」：按钮留着，但孩子在电视上输对 PIN 也退不出、加不了时。
+
+**电视端改动**：
+- `KidsMode.kt`：Kids 模式 `granting` 且 `Restricted.kind == Kids` 时只显示 `kids_parent_phone_title`「请在家长手机上操作」+ `kids_parent_phone_hint`「退出儿童模式或增加观看时间，请让家长在手机上的 HA 面板或飞书里操作。」+ 单按钮 `kids_parent_phone_back`「返回」；加时 15/30/60 / 今天不限 / 退出儿童模式仅对 Elders 保留。
+- `ControlCenter.kt` `KidsPage`：Kids 页面只留提示文字，不再有 `cc_elders_leave` 退出；Elders 不变。
+- `WallpaperSheet.kt` `PinChoice` + `HomeScreen.kt` `onChangePin`：已设 PIN 时第二个芯片为「修改密码」（`st_pin_change`），流程 `PinMode.Verify`（旧 PIN）→ `PinMode.Create`（两遍新 PIN，数字 / UDLR 方向键），不关 Kids。儿童模式运行中设置入口仍被原有 `Restricted.active` 屏蔽（点齿轮无反应），电视上改密码需先在家长手机端退出 Kids。
+- `PhoneServer.kt`：`/api/kids/pin` 加入 `profileCommand`；`POST /api/kids/pin`（`X-Aerial-Pin` = 旧 PIN，form `new=<4 位>`，可选 `arrows=1`）→ 形状校验 → `AerialSettings.choosePin` → `pinMatches(new, remote=true)` → `{"saved":true|false}`，失败不写盘。
+- 5 语 `strings.xml`：`st_pin_change` / `kids_parent_phone_title` / `kids_parent_phone_hint` / `kids_parent_phone_back`（英文标题撇号写 `parent\'s`，否则 aapt2 报错）。
+- 构建与发布：日本构建机 `:app:assembleStandardRelease` 得 `HaloTV-5.4.9-kids-ha-standard-jp.apk`（7,373,290 字节，SHA256 `006f3e44707f8cd08e07276b08bb1caa17c67801b66a032572644b2b2a1b320b`，签名同 5.4.8），GitHub Release `kids-v5.4.9`。
+
+**本机 PIN 轮换与 HA 同步**：出厂 / 尚无 PIN 时默认仍为 `0000`；本机已轮换为新 4 位密码，**明文不入仓库与文档**（只在本机 `~/.workbuddy/tmp/halotv_ai/pin549.txt` 与家长对话）。NAS `configuration.yaml` 9 处 `X-Aerial-Pin`（`halotv_kids_enter/start/leave/allow/questions_save`、`halotv_quiz_arm/restore/trigger/dismiss/auto_read`）+ `llm_agent/ai_quiz.py`（`TV_AI_PIN` 默认值 / docstring）+ `llm_agent/quiz_stats.py`（`QUIZ_TV_PIN` 默认值）全部同步新 PIN，`touch` + 清 `__pycache__` 后 `homeassistant.restart`（约 24s 恢复）；备份 `*.bak-pin549-20270101-225314`。
+
+**验收**：
+- 电视 5.4.8 → 5.4.9 覆盖安装 `versionCode=456 / versionName=5.4.9`；答题页「家长」输旧 PIN 只出「请在家长手机上操作」+「返回」，无加时 / 退出；返回回到题面，`dismiss(leave=0)` 后 Kids 仍 active。
+- `/api/kids/pin`：`new=12` → `saved:false`；新 4 位 → `saved:true`；旧 `0000` `unlock` → `pinRight:false`，新 PIN → `pinRight:true`。
+- HA 用新 PIN：`rest_command.halotv_quiz_trigger` 200 → 电视 `kids.lock="break"`；`dismiss(leave=0)` 后 `active=true / quizSubject=16 / quizAutoRead=true`。
+- 与装前快照 diff：`kids` 仅 `usedMin` 增长，`candidates 26 / apps 21` 全一致，`halo.version 5.4.8→5.4.9`。
+- **注意**：HA 重启或唤醒电视后媒体状态变化会触发 `tv_halotv_kids_sync`——`input_boolean.dian_shi_pin_dao_suo_ding` 为 off 时会调 `leave` 退出 Kids 并复位 `quizSubject=0`；为 on 时会 `pm disable-user` 禁用 6 个娱乐 App。恢复：`POST /api/kids/start` + `POST /api/kids/config editOnly=1`（`quizSubject=16&quizQuestionCount=10&quizPassCount=8&quizDifficulty=0&quizAutoRead=1`），锁开关恢复装前值。
