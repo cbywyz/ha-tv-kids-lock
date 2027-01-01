@@ -83,7 +83,7 @@ curl -s $BASE/api/state   # kids.aiQuiz = {count, updated}; kids.quizSubjects �
 
 - 共享模块 `ai_quiz_levels.py`（同目录）：档位表 `AI_LEVELS`（L1–L5 的名称 / 学段 / 老师角色 / 7 个主题的出题范围）、规则 `evaluate()` / `replay()`、档位文件读写；`ai_quiz.py` 与 `quiz_stats.py` 都 import 它。档位存 `ai_quiz_level.json`（可用 `AI_QUIZ_LEVEL_FILE` 覆盖路径，或跟随 `AI_QUIZ_STATE_DIR` / `QUIZ_STATS_DIR`）。
 - 主题：`综合 / 数学 / 语文 / 英语 / 常识 / 逻辑 / 科学`（`AI_LEVELS[level].topics` 里**每个档位各带一份学段提示**，例如数学：L1 10 以内加减 → L2 20 以内加减 → L3 表内乘除 / 两步应用 → L4 万以内 / 分数初步 / 周长面积 → L5 四则混合 / 鸡兔同笼 / 周期与几何；也支持任意 ≤80 字自定义主题，按当前档位难度出题）。
-- 出题提示约束：先写「难度档位：Lx 档名（学段），请严格按这个档位出题，不要超出也不要低于」+ 档位对应的老师角色；其余硬约束不变（4 选项单正确、题干 ≤40 汉字（56 字符）、选项 ≤12 汉字（18 字符）、单行无 emoji/引号/LaTeX、不要「以上都对/都不对」、去重、答案位置均匀、答案唯一无争议）；返回 `[{"prompt","options":[...],"answer":0}]`。
+- 出题提示约束：先写「难度档位：Lx 档名（学段），请严格按这个档位出题，不要超出也不要低于」+ 档位对应的老师角色；其余硬约束不变（4 选项单正确、题干 ≤40 汉字（56 字符）、选项 ≤12 汉字（18 字符）、单行无 emoji/引号/LaTeX、不要「以上都对/都不对」、去重、答案位置均匀、答案唯一无争议）；返回 `[{"prompt","options":[...],"answer":"正确选项原文"}]`（2027-01-02 凌晨起 `answer` 为正确选项原文，逐字复制 options 中正确项、不要 A/B/C/D 或数字下标；`normalize()` 用 `resolve_answer()` 逐字匹配选项，见 §3.4）。
 - 环境变量：`AI_QUIZ_STATE_DIR`（状态/锁目录，默认脚本目录）、`TV_AI_BASE`（默认 `http://192.168.8.103:8790/d45w74hz`）、`TV_AI_PIN`（默认 0000）、`AI_QUIZ_STORAGE`（非容器路径跑时传 `core.config_entries` 路径）、`AI_QUIZ_TIMEOUT`（默认 120s）、`AI_QUIZ_LEVEL_FILE`（档位文件，默认同目录 `ai_quiz_level.json`）。
 - 依赖 `tv_ai_pair.llm_creds()`：用的就是「HaloTV · AI 接入」里配好的飞书智能体网关（`http://192.168.8.11:3065/v1`，电视经旁路由转发；公网 `https://wb.2582580.xyz/v1` 由 `TV_AI_TV_BASE` 切换），**不用单独配 Key**。
 
@@ -163,6 +163,14 @@ curl -s $BASE/api/state   # kids.aiQuiz = {count, updated}; kids.quizSubjects �
 - 每轮校验后的题目落盘 `ai_quiz_last_questions.json`，方便以后核对家长反馈。
 - 验收：离线 `test_140_offline.py` 全过（🧢→帽子、🥕→胡萝卜、🍉→西瓜、数一数 4 个、✏/✏️、未知 emoji / 选项缺失丢弃、数学题原规则不变）；真网关 `draft 10 识图 L1` 10/10 全对。脚本由 `command_line` 轮询直接调用，覆盖文件即生效，无需重启 HA。
 
+### 3.4 非受检主题改「答案原文」匹配（2027-01-02 凌晨，用户 149）
+
+- 用户反馈「AI 智能出题出的题目，下面所有答案都是错的，明明选了正确的也判错」。查电视 `/api/state`（`quizSubject=16`、`aiQuiz={count:10, updated:1798820411977}`）与 NAS `llm_agent/ai_quiz_last_questions.json`：00:20 生成的「常识」L1 10 题里 **6 题**模型给的 `answer` 下标指错——过马路要看什么（`[云朵,红绿灯,书包,小皮球]` `answer=2`→书包，应红绿灯）、蜜蜂喜欢采什么（→石头，应花蜜）、用什么闻气味（`[耳朵,嘴巴,鼻子,眼睛]` `answer=0`→耳朵，应鼻子）、中秋节常吃什么（→汤圆，应月饼）、饭前先做什么（→画画，应洗手）、爱护图书怎样（→撕掉书页，应轻轻翻看）；`quiz_stats.jsonl` 00:23:02 那轮 `correct=6 total=10 passed=false`、`quiz_growth.json` 第 17 轮 60%，与孩子反馈吻合。根因：3.3 的 `expected_choice()` 机械校验只覆盖 `VERIFIABLE_TOPICS = ("识图","识水果","识物","数一数")`，其它主题仍走旧 `parse_answer()` 直接信任模型整数下标。
+- 修（`llm_agent/ai_quiz.py`）：① `build_prompt()` 输出格式改为 `[{"prompt":"题干","options":[...],"answer":"正确选项原文"}]`，明确「`answer` 必须逐字复制 `options` 中正确选项的原文（如正确选项是「2」就写 `"answer":"2"`），不要写 A/B/C/D 或数字下标」；② 删 `parse_answer()`，新增 `resolve_answer(value, choices)`——只接受字符串，`clean_text(…, 18)` 后精确匹配选项，不中再做 `casefold()` 忽略大小写唯一匹配，数字 / 字母 / 匹配不上返回 `None`；③ `normalize()` 非受检主题改用 `resolve_answer()`，失败整题丢弃由 `generate()` 补题（≤5 题全出齐、>5 题至少 `max(5, ceil(0.6n))`、最多 3 轮）；选项重排后仍写 `answer=choices.index(correct)`，电视端 `AiQuizStore` 协议不变；受检 4 主题仍走 `expected_choice()`。
+- 验收：离线单测 `tmp/halotv_ai/quiz_fix_test/` T1–T6 全过（原文答案重排、数字/字母/不匹配/缺 answer 均丢弃、受检主题忽略错答案、casefold 唯一匹配、00:20 旧批转原文后 10/10、提示含原文要求）→ `ALL AI_QUIZ FIX TESTS PASSED`；NAS `/tmp/ai_quiz_fix_test` 真网关 `draft 10 5bi46K+G 8 1`（常识 L1）10/10 正确、`draft 5 56eR5a2m5bCP6Zeu5Y+3 4 2`（科学小问号 L2）5/5 正确；部署前另测 常识 L1 / 科学小问号 L2 / 猜谜语 L1 / 找规律 L2 小样本均输出选项原文且正确。
+- 部署：NAS `ai_quiz.py` 备份 `ai_quiz.py.bak-answertext-20270102-010201` 后覆盖（26,337 B，SHA256 `3920e70f061f6a2d38d7dd0952ff8dfced0e7c9e7a79e9223a2088ad1a25d41d`，`py_compile` OK，删 `__pycache__`）；每 5 秒被 `command_line` 调用，覆盖即生效，无需重启 HA。
+- 电视题库已换新：用已校验的 10 题「常识」L1 经 `POST /api/kids/ha/ai-bank` 整批替换（`saved=true, count=10, updated=1798822928277`，`/api/state.kids.aiQuiz={count:10, updated:1798822928277}`）；NAS 旧 `ai_quiz_last_questions.json` 备份为 `ai_quiz_last_questions.bad-answer-20270102-0020.json`，新 10 题写入 `ai_quiz_last_questions.json`（1,233 B）。`sensor.halotv_ai_quiz` headline 仍显示旧「… 01-02 00:20」直到下次 `gen`；若电视当时停在旧答题页需退出重进 / 重新出一轮才用新题；替换时电视 Kids 会话活跃（正在使用），未动 adb、未熄屏。
+
 ### `configuration.yaml` / `scripts.yaml` / 面板
 
 完整可粘贴片段见 `halotv-54-example.yaml`，要点：
@@ -213,6 +221,7 @@ curl -s $BASE/api/state   # kids.aiQuiz = {count, updated}; kids.quizSubjects �
 - HA 回滚：把上述 `.bak-aiq-<ts>` 覆盖回去并 `homeassistant.reload_all`，Lovelace 面板可从 `.bak-aiq-<ts>` 恢复。
 - 改 HA 配置前可先 `POST /api/config/core/check_config` 校验；Lovelace 不要手改 `.storage`，用 WebSocket `lovelace/config/save`。
 - 140 答案校验（2027-01-01 深夜）备份：`llm_agent/ai_quiz.py.bak-aiq140-20270101-2215`、`llm_agent/ai_quiz_levels.py.bak-aiq140-20270101-2215`；回滚直接覆盖回去（旧版忽略 `expected_choice` 校验，其它行为不变）。
+- 149 答案原文校验（2027-01-02 凌晨）备份：`llm_agent/ai_quiz.py.bak-answertext-20270102-010201`、`llm_agent/ai_quiz_last_questions.bad-answer-20270102-0020.json`（00:20 旧错题库）；回滚覆盖回旧脚本并重新出一轮题即可（旧脚本只认模型数字下标，勿与新提示混用），电视端用旧脚本重新 `gen` 覆盖题库。
 - 5.4.9 退出收口 + PIN 轮换（2027-01-01 深夜）备份：NAS `configuration.yaml.bak-pin549-20270101-225314`、`llm_agent/ai_quiz.py.bak-pin549-20270101-225314`、`llm_agent/quiz_stats.py.bak-pin549-20270101-225314`（回滚旧 PIN：三处一起覆盖回并重启 HA）；APK 回滚 `adb install -r` 5.4.8 版即可（PIN 存在电视 `AerialSettings` 里，回滚 APK 不会恢复旧 PIN，需用设置「修改密码」或 `/api/kids/pin` 改）。
 - 139 手动锁定 + 自定义题目（2027-01-01 深夜）备份：`llm_agent/{ai_quiz.py,ai_quiz_levels.py,quiz_stats.py,ai_quiz_level.json}.bak-aiq139-20270101-211730`、`configuration.yaml.bak-aiq139-20270101-211730`、`scripts.yaml.bak-aiq139-20270101-211730`、`automations.yaml.bak-aiq139-20270101-212546`、`.storage/lovelace.tv-remote.bak-aiq139-20270101-211754`、`.storage/core.config_entries.bak-llmpromptv4-20270101-211820` / `-212326`、`llm_agent/llm_agent_prompt.bak-v3-20270101-211820.txt` / `bak-v4-20270101-212326.txt`。回滚：覆盖回上述备份（旧版脚本忽略 `pinned` 字段）→ `check_config` + 重启；恢复自动档位 `ai_quiz.py level auto`。
 
