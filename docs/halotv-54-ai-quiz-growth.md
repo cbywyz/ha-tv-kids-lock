@@ -123,3 +123,8 @@
 - 电视 `/api/state`、`/api/ai/status`、配对页 HTML、SharedPreferences 均无明文 Key（只有 `key_tail`）。
 
 改前备份（NAS 侧）：`llm_agent/tv_ai_pair.py.bak-*`、`quiz_stats.py.bak-*`、`.storage/lovelace.tv-remote.bak-*`、`configuration.yaml.bak-20270101-*`。电视重新出码时 HA 会自动配对并写 `llm_agent/tv_ai_last.json`。
+
+## 飞书智能体增强后（2027-01-01 晚）能直接问答题情况
+
+- `sensor.halotv_quiz_growth`、`sensor.halotv_ai_quiz`、`sensor.halotv_ai_access`、`sensor.halotv_kids_state` 与 `input_select.halotv_{quiz_subject,quiz_difficulty,quiz_question_count,quiz_pass_count,ai_topic,ai_count}`、`script.halotv_quiz_now|halotv_quiz_exit|halotv_ai_quiz_now|halotv_ai_quiz_clear` 已暴露给 `extended_openai_conversation`；在飞书私聊直接问「孩子最近答题怎么样」「AI 出题现在什么难度」即可拿到成长摘要（轮次 / 正确率 / 薄弱项 / AI 档位），说「把 AI 出题主题改成数学」会写 `input_select.halotv_ai_topic`。
+- 完整改动（提示词 4483 字、暴露实体 72→98、`max_tokens 4096`）见 [`halo-tv-kids-ha` HA-INTEGRATION.md §5](https://github.com/cbywyz/halo-tv-kids-ha/blob/main/HA-INTEGRATION.md)。
