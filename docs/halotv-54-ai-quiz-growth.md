@@ -2,6 +2,8 @@
 
 > 2027-01-01 在小米电视 `192.168.8.103`（HaloTV 5.4.6 / `versionCode=453`）实测通过。
 >
+> **后续版本**：5.4.7（454）新增「AI 智能出题」（题型 16，LLM 现场出新题）；5.4.8（455）答题页标题随题型变（综合「趣味答题」/ 具体题型显示题型名 / AI「智能出题」）。本篇的规则引擎自适应调参对 AI 轮自动跳过（只记录不调参），详见 [halotv-54-ai-quiz.md](halotv-54-ai-quiz.md)。
+>
 > APK 与 HA 侧脚本（`tv_ai_pair.py`、`quiz_stats.py`）都在 [`cbywyz/halo-tv-kids-ha`](https://github.com/cbywyz/halo-tv-kids-ha)，Release 见 [`kids-v5.4.6`](https://github.com/cbywyz/halo-tv-kids-ha/releases/tag/kids-v5.4.6)；接线总表见该仓库 `HA-INTEGRATION.md`。本文是教程侧的速查版，配置片段见 [`halotv-54-example.yaml`](../halotv-54-example.yaml)。
 
 这篇解决两件事：

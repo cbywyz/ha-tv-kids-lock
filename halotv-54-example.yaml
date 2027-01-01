@@ -1,14 +1,17 @@
-# HaloTV 5.4.6 增补示例：AI 接入 + 答题成长报告 + 自适应调参（2027-01-01）
+# HaloTV 5.4.8 增补示例：AI 接入 + 答题成长报告 + 自适应调参 + AI 智能出题（2027-01-01）
 #
-# 对应说明：docs/halotv-54-ai-quiz-growth.md
+# 对应说明：
+#   docs/halotv-54-ai-quiz-growth.md —— AI 接入 / 答题成长报告 / 自适应调参
+#   docs/halotv-54-ai-quiz.md        —— AI 智能出题（5.4.8，题型 16 + 独立 AI 题库）
 # 依赖脚本（来自 github.com/cbywyz/halo-tv-kids-ha 的 HA-INTEGRATION.md）：
 #   /config/llm_agent/tv_ai_pair.py   —— AI 接入自动配对（auto / pair / status）
 #   /config/llm_agent/quiz_stats.py   —— 答题成长报告 + 下一轮调参（report / show / import-records / preview）
+#   /config/llm_agent/ai_quiz.py      —— AI 智能出题（show / gen / draft / clear）
 # 注意：
 #   1. python 路径按你的 HA 容器实际填写（官方镜像为 /usr/local/bin/python3）；
 #   2. 电视的 token / PIN 用你自己的（电视首页「手机扫码设置」里能看到地址），建议放 !secret；
 #   3. 写给电视的网关地址由 tv_ai_pair.py 自动换算（默认把 192.168.3.222 换成 192.168.8.11），
-#      旁路由不可用时用环境变量 TV_AI_TV_BASE 切公网备用（见 script 注释）。
+#      旁路由不可用时用环境变量 TV_AI_TV_BASE 切公网备用（见脚本注释）。
 
 command_line:
   - sensor:
@@ -61,6 +64,51 @@ command_line:
         - preview
       scan_interval: 30
 
+  # AI 智能出题（5.4.8）：状态一行摘要 + 最近一轮属性
+  - sensor:
+      name: halotv_ai_quiz
+      unique_id: halotv_ai_quiz
+      icon: mdi:creation-outline
+      command: "/usr/local/bin/python3 /config/llm_agent/ai_quiz.py show"
+      value_template: "{{ (value | from_json).headline }}"
+      json_attributes:
+        - ok
+        - running
+        - count
+        - topic
+        - pass_count
+        - model
+        - seconds
+        - updated
+        - error
+        - headline
+      scan_interval: 5
+
+input_select:
+  # 与原有 halotv_quiz_subject（0–15 的题型）分开，不混进原「HaloTV 儿童答题」下拉
+  halotv_ai_topic:
+    name: HaloTV AI 出题主题
+    icon: mdi:tag-text-outline
+    options:
+      - 综合
+      - 数学
+      - 语文
+      - 英语
+      - 常识
+      - 逻辑
+      - 科学
+    initial: 综合
+  halotv_ai_count:
+    name: HaloTV AI 出题数量
+    icon: mdi:counter
+    options:
+      - "5"
+      - "10"
+      - "15"
+      - "20"
+      - "30"
+    initial: "5"
+
 shell_command:
   # 手动配对：code=6 位配对码（电视「设置 → 手机 → AI 接入」卡片上）
   halotv_ai_pair: >-
@@ -70,6 +118,14 @@ shell_command:
   halotv_quiz_report_process: >-
     /usr/local/bin/python3 /config/llm_agent/quiz_stats.py report
     "{{ payload | default('') }}"
+  # AI 智能出题：现场调网关出题 → 上传独立 AI 题库（/api/kids/ha/ai-bank）→ 以题型 16 开考
+  # topic 以 base64 传给脚本（避免中文/空格在 shell 参数里出问题）；脚本自带 3 次补题，最多 170 秒
+  halotv_ai_quiz_gen: >-
+    timeout 170 /usr/local/bin/python3 /config/llm_agent/ai_quiz.py gen
+    "{{ count | default(5) }}" "{{ topic | default('') | base64_encode }}"
+  # 清空电视端 AI 题库（不动家长自建题库 / 内置题库）
+  halotv_ai_quiz_clear: >-
+    /usr/local/bin/python3 /config/llm_agent/ai_quiz.py clear
 
 homeassistant:
   customize:
@@ -77,6 +133,42 @@ homeassistant:
       friendly_name: "儿童电视桌面·AI 接入"
     sensor.halotv_quiz_growth:
       friendly_name: "儿童电视桌面·答题成长"
+    sensor.halotv_ai_quiz:
+      friendly_name: "儿童电视桌面·AI 智能出题"
+
+# ── scripts.yaml 追加（5.4.8）──
+# halotv_ai_quiz_now:
+#   alias: "[电视] AI 智能出题（现场生成）"
+#   description: 调飞书智能体同款网关现场出一套新题（题型 16，独立 AI 题库）并直接推到电视开考
+#   icon: mdi:creation-outline
+#   mode: single
+#   fields:
+#     count:
+#       description: 出题数量（3–30，不填用面板选择器）
+#     topic:
+#       description: 主题（数学/语文/英语/常识/逻辑/科学/综合，不填用面板选择器）
+#   sequence:
+#     - action: shell_command.halotv_ai_quiz_gen
+#       data:
+#         count: "{{ count | default(states('input_select.halotv_ai_count')) }}"
+#         topic: "{{ topic | default(states('input_select.halotv_ai_topic')) }}"
+#     - action: homeassistant.update_entity
+#       target:
+#         entity_id:
+#           - sensor.halotv_ai_quiz
+#           - binary_sensor.halotv_kids_active
+#           - sensor.halotv_kids_state
+# halotv_ai_quiz_clear:
+#   alias: "[电视] 清空 AI 题库"
+#   description: 清空电视端 AI 智能出题题库（不动家长自建题库），并刷新 HA 状态
+#   icon: mdi:delete-sweep-outline
+#   mode: single
+#   sequence:
+#     - action: shell_command.halotv_ai_quiz_clear
+#     - action: homeassistant.update_entity
+#       target:
+#         entity_id:
+#           - sensor.halotv_ai_quiz
 
 # ── 可选：不走旁路由时切公网网关（把上面的 command 换成带环境变量的写法）──
 #   command: "TV_AI_TV_BASE=https://wb.2582580.xyz/v1 /usr/local/bin/python3 /config/llm_agent/tv_ai_pair.py auto"
