@@ -128,3 +128,4 @@
 
 - `sensor.halotv_quiz_growth`、`sensor.halotv_ai_quiz`、`sensor.halotv_ai_access`、`sensor.halotv_kids_state` 与 `input_select.halotv_{quiz_subject,quiz_difficulty,quiz_question_count,quiz_pass_count,ai_topic,ai_count}`、`script.halotv_quiz_now|halotv_quiz_exit|halotv_ai_quiz_now|halotv_ai_quiz_clear` 已暴露给 `extended_openai_conversation`；在飞书私聊直接问「孩子最近答题怎么样」「AI 出题现在什么难度」即可拿到成长摘要（轮次 / 正确率 / 薄弱项 / AI 档位），说「把 AI 出题主题改成数学」会写 `input_select.halotv_ai_topic`。
 - 完整改动（提示词 4483 字、暴露实体 72→98、`max_tokens 4096`）见 [`halo-tv-kids-ha` HA-INTEGRATION.md §5](https://github.com/cbywyz/halo-tv-kids-ha/blob/main/HA-INTEGRATION.md)。
+- **用法也能直接问智能体（v2，2027-01-01 17:49）**：提示词内置【功能说明】，飞书里问「AI 智能出题怎么使用」「和儿童答题有什么区别」「AI 出题的难度怎么升」会答面板路径（总览→小米电视→粉色卡片）、7 个主题、5/10/15/20/30 题、独立 AI 题库（200 题）、答题页标题「智能出题」、L1–L5 升降规则、清空不清档位；只发「孩子答题」只汇报成绩、不会往电视弹题（要出题说「开始答题 / 给孩子出题」或「用数学主题出 5 道 AI 题」）。
