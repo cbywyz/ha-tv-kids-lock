@@ -1,0 +1,86 @@
+# HaloTV 5.4.6 增补示例：AI 接入 + 答题成长报告 + 自适应调参（2027-01-01）
+#
+# 对应说明：docs/halotv-54-ai-quiz-growth.md
+# 依赖脚本（来自 github.com/cbywyz/halo-tv-kids-ha 的 HA-INTEGRATION.md）：
+#   /config/llm_agent/tv_ai_pair.py   —— AI 接入自动配对（auto / pair / status）
+#   /config/llm_agent/quiz_stats.py   —— 答题成长报告 + 下一轮调参（report / show / import-records / preview）
+# 注意：
+#   1. python 路径按你的 HA 容器实际填写（官方镜像为 /usr/local/bin/python3）；
+#   2. 电视的 token / PIN 用你自己的（电视首页「手机扫码设置」里能看到地址），建议放 !secret；
+#   3. 写给电视的网关地址由 tv_ai_pair.py 自动换算（默认把 192.168.3.222 换成 192.168.8.11），
+#      旁路由不可用时用环境变量 TV_AI_TV_BASE 切公网备用（见 script 注释）。
+
+command_line:
+  - sensor:
+      name: halotv_ai_access
+      unique_id: halotv_ai_access
+      icon: mdi:robot-outline
+      command: "/usr/local/bin/python3 /config/llm_agent/tv_ai_pair.py auto"
+      value_template: "{{ (value | from_json).headline }}"
+      json_attributes:
+        - reachable
+        - supported
+        - paired
+        - model
+        - base_url
+        - key_tail
+        - pair_pending
+        - pair_code
+        - last_pair_ok
+        - last_error
+        - last_pair_at
+      scan_interval: 15
+
+  - sensor:
+      name: halotv_quiz_growth
+      unique_id: halotv_quiz_growth
+      icon: mdi:chart-line
+      command: "/usr/local/bin/python3 /config/llm_agent/quiz_stats.py show"
+      value_template: "{{ (value | from_json).headline }}"
+      json_attributes:
+        - headline
+        - growth_text
+        - next_subject_id
+        - next_subject_label
+        - next_difficulty
+        - next_difficulty_label
+        - next_count
+        - next_count_label
+        - next_pass
+        - next_pass_label
+        - reason
+        - updated
+        - apply_error
+        - round_index
+        - total_rounds
+        - total_questions
+        - accuracy
+        - streak_high
+        - subjects
+        - last_ts
+        - preview
+      scan_interval: 30
+
+shell_command:
+  # 手动配对：code=6 位配对码（电视「设置 → 手机 → AI 接入」卡片上）
+  halotv_ai_pair: >-
+    /usr/local/bin/python3 /config/llm_agent/tv_ai_pair.py pair
+    "{{ code | default('') }}"
+  # 答题结果回调：payload = 答题桥推来的 base64 JSON {subject, correct, total, passed, mistakes}
+  halotv_quiz_report_process: >-
+    /usr/local/bin/python3 /config/llm_agent/quiz_stats.py report
+    "{{ payload | default('') }}"
+
+homeassistant:
+  customize:
+    sensor.halotv_ai_access:
+      friendly_name: "儿童电视桌面·AI 接入"
+    sensor.halotv_quiz_growth:
+      friendly_name: "儿童电视桌面·答题成长"
+
+# ── 可选：不走旁路由时切公网网关（把上面的 command 换成带环境变量的写法）──
+#   command: "TV_AI_TV_BASE=https://wb.2582580.xyz/v1 /usr/local/bin/python3 /config/llm_agent/tv_ai_pair.py auto"
+# 说明：
+#   - 默认电视网关 http://192.168.8.11:3065/v1（旁路由转发到 NAS 3065，实测约 0.15s）
+#   - 公网备用 https://wb.2582580.xyz/v1（实测 1.0–1.9s，与内网同一把 Key，切换不用改 Key）
+#   - 电视端配对码 5 分钟有效、单次有效、输错 10 次作废；HA 发现新码会自动 POST /api/ai/pair
