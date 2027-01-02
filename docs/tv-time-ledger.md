@@ -67,6 +67,13 @@ CLI：`probe`（ON/OFF 给 binary_sensor）、`show`（一行 JSON 给两个 sen
   - **③ 断网排队 + 恢复补发**：`s-1798821996391-d850f3ab` 首个 30.001s 心跳送达后 `settings put global http_proxy 127.0.0.1:9` 断网；电视 `elapsed=60 / queued=1` 时 HA 仍停在 `last_elapsed_s=30.001`（未入账）；删除代理（`settings get` → `null`）并 `input keyevent 3` 触发 `onPause` 后队列 flush，同 sid 旧 heartbeat 被 stop 顶掉，`queued=0`，落 `s-1798821996391-d850f3ab:0` `elapsed_s=69.5 / end_reason=pause / source=push`（`start_ms+elapsed_s` 还原整段），并自动新开 `s-1798822070927-2b1f4db3`。
   - **汇总**：`tv_online_today` 属性 `today_seconds 831.7 → 1001.0`（+169.3s = 99.4 + 0.4 + 69.5）、`sessions 5 → 8`（state 14→17，online=true）；恢复 Kids 后 `mode_change` 段 `s-1798822070927-2b1f4db3:0` 105.7s `source=push`，新 kids 会话 `s-1798822176614-b535e861` 熄屏落 27.4s `screen_off`；最终 `state=19 / today_seconds=1134.1 / sessions=10 / online=false`，`tv_last_session=今天 00:49→00:50 · 0 分钟 · 熄屏`，电视恢复 Kids（`active=true / kind=kids / lock="" / quizSubject=16 / count=10 / passCount=8 / difficulty=0 / autoRead=true`）并熄屏待机，`http_proxy=null`，adb 已断开，`input_boolean.dian_shi_pin_dao_suo_ding=off`。
 
+### ⚠ 断网测试的收尾坑（2027-01-02 11:15 修复，用户 152/153）
+
+- ③ 里 `settings put global http_proxy 127.0.0.1:9` 之后只 `settings delete global http_proxy` **不够**：Android 8.1 实际把代理存到 `global_http_proxy_host=127.0.0.1` / `global_http_proxy_port=9`，`http_proxy` 键本身删 0 行，host/port 还在，重启电视也不清；而且只删键不会通知 `ConnectivityService` 刷新内存代理。
+- 后果：云视听小电视等走系统代理的 App 全部连 `127.0.0.1:9` 报 `ECONNREFUSED`（logcat `NetworkErrorReport: Failed to connect to /127.0.0.1:9`），看起来像「电视没网」；HaloTV 不走系统代理，ping / 天气 / `/api/ai/test` 都正常，容易误判成 ADB 掉线。
+- 正确收尾：`settings delete global global_http_proxy_host`、`global_http_proxy_port`、`global_http_proxy_exclusion_list`、`global_proxy_pac_url`、`http_proxy` → `settings put global http_proxy :0`（关键，触发刷新）→ 再 delete `http_proxy`/host/port → `settings list global | grep -i proxy` 确认只剩空值键；验证 `logcat -c` 后重开目标 App 无 `127.0.0.1:9` 日志。**以后断网测试尽量别再动系统代理**。
+- 详细记录见 `halo-tv-kids-ha/HA-INTEGRATION.md` §11.5。
+
 ## 后续（Phase 2 之后）
 
 周报改成直接读账本并加日报/周均；飞书可问「今天看了多久 / 最近一次什么时候」；长时间空闲与超配额提醒；面板补「真实在线 / 最近会话」卡片。
